@@ -794,9 +794,11 @@ def _is_group_admin(chat_id, user_id):
         return False
 
 def _group_help(chat_id):
+    username = _bot_username()
+    mention = '@' + username if username else 'the bot'
     send_text(chat_id,
         '🤖 <b>ZenoAI group assistant</b>\n━━━━━━━━━━━━━━━━━━\n'
-        'Mention @ZenoAI or reply to one of my messages to ask a coding question.\n'
+        + 'Mention ' + html.escape(mention) + ' or reply to one of my messages to ask a coding question.\n'
         'You can also mention me in a message with a ZIP/source file caption.\n\n'
         '/groupstatus — check whether AI replies are enabled\n'
         '/groupmode on|off — group admins can enable or pause AI\n'
@@ -875,7 +877,7 @@ def _handle_my_chat_member(update):
     register_group(chat, (update.get('from') or {}).get('id'))
     if status in {'member', 'administrator'}:
         set_group_enabled(chat['id'], True, (update.get('from') or {}).get('id') or config.owner_id)
-        send_text(chat['id'], '👋 <b>ZenoAI is ready to help this group.</b>\\nMention me or reply to one of my messages for coding help. Use /grouphelp to see commands. I stay quiet otherwise.', parse_mode='HTML')
+        send_text(chat['id'], '👋 <b>ZenoAI is ready to help this group.</b>\nMention me or reply to one of my messages for coding help. Use /grouphelp to see commands. I stay quiet otherwise.', parse_mode='HTML')
     elif status in {'left', 'kicked'}:
         set_group_enabled(chat['id'], False, (update.get('from') or {}).get('id') or config.owner_id)
 
