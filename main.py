@@ -7,6 +7,7 @@ import requests
 
 from config import config, validate_config
 from core.storage import boot
+from core.telegram_commands import register_command_menus
 from routes.webhook import _handle_message, _handle_callback
 from app import app as flask_app
 
@@ -48,6 +49,10 @@ def get_updates(offset=None, timeout=20):
 
 def run_polling():
     boot()
+    try:
+        register_command_menus()
+    except Exception:
+        log.exception('Could not register Telegram command suggestions')
     delete_webhook()
     offset = None
     log.info("Polling started (pid=%s)", os.getpid())
