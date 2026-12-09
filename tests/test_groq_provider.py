@@ -41,7 +41,7 @@ class GroqProviderTests(unittest.TestCase):
     def test_groq_completion_tokens_are_capped(self):
         self.assertEqual(
             ai._completion_token_args("groq", 16000),
-            {"max_completion_tokens": 2048},
+            {"max_completion_tokens": 4096},
         )
 
     def test_groq_messages_fit_budget_and_keep_latest_request(self):
@@ -66,6 +66,20 @@ class GroqProviderTests(unittest.TestCase):
         self.assertIn("Please inspect this project.", fitted[-1]["content"])
         self.assertIn("PROJECT FILE CONTEXT", fitted[-1]["content"])
         self.assertLessEqual(len(fitted[0]["content"]), ai.GROQ_SYSTEM_CHARS)
+
+
+    def test_groq_continuation_keeps_prompt_and_recent_code_tail(self):
+        messages = [
+            {"role": "system", "content": "You are a coding assistant."},
+            {"role": "user", "content": "Generate a complete notes app."},
+        ]
+        partial = "function saveNote() {\n" + ("  // code\n" * 1000)
+        continuation = ai._groq_continuation_messages(messages, partial)
+        self.assertEqual(continuation[0]["role"], "system")
+        self.assertIn("Generate a complete notes app.", continuation[1]["content"])
+        self.assertEqual(continuation[2]["role"], "assistant")
+        self.assertTrue(continuation[2]["content"].endswith("  // code\n"))
+        self.assertIn("Continue your previous answer exactly", continuation[3]["content"])
 
     def test_testai_uses_small_diagnostic_prompt(self):
         class FakeCompletions:
