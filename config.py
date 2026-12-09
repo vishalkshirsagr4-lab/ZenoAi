@@ -14,6 +14,10 @@ class Config:
     apinex_api_key: str = os.getenv("APINEX_API_KEY", "").strip()
     apinex_base_url: str = os.getenv("APINEX_BASE_URL", "https://api.apinex.bond/v1").strip().rstrip("/")
     apinex_model: str = os.getenv("APINEX_MODEL", "claude-sonnet-5.5").strip()
+    xai_api_key: str = os.getenv("XAI_API_KEY", "").strip()
+    xai_base_url: str = os.getenv("XAI_BASE_URL", "https://api.x.ai/v1").strip().rstrip("/")
+    xai_model: str = os.getenv("XAI_MODEL", "grok-4.6").strip()
+    default_ai_provider: str = os.getenv("DEFAULT_AI_PROVIDER", "apinex").strip().lower()
     bot_name: str = os.getenv("BOT_NAME", "ZenoAI").strip() or "ZenoAI"
     database_path: str = os.getenv("DATABASE_PATH", "data/zenoai.db")
     system_prompt: str = os.getenv("AI_SYSTEM_PROMPT", "").strip()
@@ -33,8 +37,10 @@ def validate_config():
     missing = []
     if not config.bot_token:
         missing.append("TELEGRAM_BOT_TOKEN")
-    if not config.apinex_api_key:
-        missing.append("APINEX_API_KEY")
+    if not config.apinex_api_key and not config.xai_api_key:
+        missing.append("APINEX_API_KEY or XAI_API_KEY (configure at least one AI provider)")
+    if config.default_ai_provider not in {"apinex", "xai"}:
+        raise RuntimeError("DEFAULT_AI_PROVIDER must be apinex or xai.")
     if not config.owner_id:
         missing.append("OWNER_ID")
     if missing:
