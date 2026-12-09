@@ -1087,8 +1087,7 @@ def _handle_callback(callback):
         elif data == "own_ai":
             provider = get_current_provider()
             model = get_model_for_provider(provider)
-            send_text(
-                chat_id,
+            render(
                 "🧠 <b>ZenoAI engine control</b>\n━━━━━━━━━━━━━━━━━━\n"
                 f"⚡ Active provider: <b>{html.escape(provider)}</b>\n"
                 f"🤖 Active model: <code>{html.escape(model)}</code>\n\n"
@@ -1119,8 +1118,7 @@ def _handle_callback(callback):
                 set_setting("provider", "apinex", user_id)
                 set_setting("model:apinex", selected, user_id)
                 set_setting("model", selected, user_id)
-                send_text(
-                    chat_id,
+                render(
                     "✅ <b>APInex model activated</b>\n"
                     f"🤖 Model: <code>{html.escape(selected)}</code>\n"
                     "⚡ Active provider: <b>APInex</b>\n\n"
@@ -1138,8 +1136,7 @@ def _handle_callback(callback):
                 render( f"⚠️ {provider} is not configured. Add {required} in Render environment variables.")
             else:
                 set_setting("provider", provider, user_id)
-                send_text(
-                    chat_id,
+                render(
                     f"✅ <b>Active provider: {html.escape(provider)}</b>\n"
                     f"🤖 Model: <code>{html.escape(get_model_for_provider(provider))}</code>\n\n"
                     "You can switch again using the provider buttons.",
