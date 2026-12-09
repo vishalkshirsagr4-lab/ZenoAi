@@ -145,8 +145,8 @@ def _send_apinex_model_picker(chat_id, page=0, callback=None):
             item = models[index]
             active = " ✓" if item["id"] == current else ""
             label = item["name"][:30] + active
-            callback = "own_model_select_" + str(index)
-            row.append({"text": label, "callback_data": callback, "style": "success" if active else "primary"})
+            callback_data = "own_model_select_" + str(index)
+            row.append({"text": label, "callback_data": callback_data, "style": "success" if active else "primary"})
         rows.append(row)
     navigation = []
     if page > 0:
