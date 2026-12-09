@@ -7,8 +7,8 @@ from routes import webhook
 class GroupAssistantTests(unittest.TestCase):
     def test_group_live_preview_keeps_text_and_code_formatting(self):
         preview = webhook._markdown_preview_html(
-            "## Notes App\\nUse **bold** text and `localStorage`.\\n"
-            "```python\\nprint('<notes>')\\n"
+            "## Notes App\nUse **bold** text and `localStorage`.\n"
+            "```python\nprint('<notes>')\n"
             "```"
         )
         self.assertIn("<b>Notes App</b>", preview)
