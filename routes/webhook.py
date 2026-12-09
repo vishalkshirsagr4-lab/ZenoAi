@@ -7,7 +7,7 @@ import time
 import zipfile
 import requests
 from config import config
-from core.ai import AIProviderError, ask_ai, test_ai
+from core.ai import AIProviderError, ask_ai, test_ai, get_current_provider, get_model_for_provider, is_provider_configured
 from core.project_reader import read_zip_bytes, read_tar_bytes, read_single_source
 from core.storage import (
     clear_history, register_user, is_banned, is_admin, add_admin, remove_admin,
@@ -446,8 +446,9 @@ def _admin_help(chat_id, owner):
         lines += [
             "", "👑 <b>Owner-only commands</b>",
             "/addadmin USER_ID and /removeadmin USER_ID",
-            "/model MODEL_ID — change APInex model",
-            "/testai — test the saved model and behavior prompt",
+            "/provider apinex|xai — switch the active AI API",
+            "/model MODEL_ID — change the active provider model",
+            "/testai — test the active provider, model and behavior prompt",
             "/tokens NUMBER — set maximum response tokens (provider limits apply)",
             "/prompt TEXT — replace AI system instructions",
             "/maintenance on|off",
@@ -513,27 +514,36 @@ def _admin_command(message, text, user_id):
         remove_admin(user_id, int(arg))
         send_text(chat_id, f"✅ Admin access removed from {arg}.")
     elif command == "/testai" and owner:
-        send_text(chat_id, "🧪 Testing APInex with the currently saved model and behavior prompt…")
+        provider = get_current_provider()
+        send_text(chat_id, f"🧪 Testing {html.escape(provider)} with the active model and behavior prompt…")
         try:
-            model, answer = test_ai()
-            send_text(
-                chat_id,
-                "✅ <b>APInex test successful</b>\n"
-                f"Model: <code>{html.escape(model)}</code>\n"
-                f"Response: {html.escape(answer[:500])}",
-                parse_mode="HTML",
-            )
+            provider, model, answer = test_ai()
+            send_text(chat_id, f"✅ <b>{html.escape(provider)} test successful</b>\\nModel: <code>{html.escape(model)}</code>\\nResponse: {html.escape(answer[:500])}", parse_mode="HTML")
         except AIProviderError as exc:
             send_text(chat_id, exc.telegram_message(), parse_mode="HTML")
         except Exception:
-            log.exception("Owner APInex test failed")
-            send_text(chat_id, "⚠️ APInex test failed before a provider response. Check Render logs.")
+            log.exception("Owner AI provider test failed")
+            send_text(chat_id, "⚠️ AI provider test failed before a response. Check Render logs.")
+    elif command == "/provider" and owner:
+        provider = arg.lower()
+        if provider not in {"apinex", "xai"}:
+            send_text(chat_id, "Usage: /provider apinex OR /provider xai")
+            return
+        if not is_provider_configured(provider):
+            required = "APINEX_API_KEY" if provider == "apinex" else "XAI_API_KEY"
+            send_text(chat_id, f"⚠️ {provider} is not configured. Add {required} in Render environment variables, then restart the service.")
+            return
+        set_setting("provider", provider, user_id)
+        send_text(chat_id, f"✅ Active AI API switched to <b>{html.escape(provider)}</b>.\\nModel: <code>{html.escape(get_model_for_provider(provider))}</code>\\nChat history and other bot features are unchanged.", parse_mode="HTML")
     elif command == "/model" and owner:
         if not arg or len(arg) > 120 or any(ch.isspace() for ch in arg):
             send_text(chat_id, "Usage: /model provider-model-id")
             return
-        set_setting("model", arg, user_id)
-        send_text(chat_id, f"✅ AI model updated to <code>{html.escape(arg)}</code>.", parse_mode="HTML")
+        provider = get_current_provider()
+        set_setting(f"model:{provider}", arg, user_id)
+        if provider == "apinex":
+            set_setting("model", arg, user_id)
+        send_text(chat_id, f"✅ {html.escape(provider)} model updated to <code>{html.escape(arg)}</code>.", parse_mode="HTML")
     elif command == "/tokens" and owner:
         if not arg.isdigit() or not (1024 <= int(arg) <= 32000):
             send_text(chat_id, "Usage: /tokens 16000 (allowed range: 1024–32000; the API model may enforce a lower limit).")
@@ -654,7 +664,7 @@ def _handle_message(message):
     command = text.split(maxsplit=1)[0].split("@", 1)[0].lower() if text else ""
     if command in {
         "/admin", "/stats", "/ban", "/unban", "/broadcast", "/addadmin",
-        "/removeadmin", "/model", "/tokens", "/prompt", "/maintenance", "/audit", "/testai",
+        "/removeadmin", "/provider", "/model", "/tokens", "/prompt", "/maintenance", "/audit", "/testai",
         "/grant", "/revoke", "/forceadd", "/forceremove", "/forcelist", "/limits"
     }:
         if not is_admin(user_id):
@@ -732,8 +742,9 @@ def _handle_callback(callback):
             if _force_join_prompt(chat_id, user_id):
                 send_text(chat_id, "Membership verified. You can now use ZenoAI.", home_keyboard())
         elif data == "settings":
-            model = get_setting("model", config.apinex_model)
-            send_text(chat_id, f"⚙️ <b>Settings</b>\nModel: <code>{html.escape(model)}</code>\nMemory: {config.max_context_messages} messages\nResponse limit: {int(get_setting('max_tokens', config.ai_max_tokens)):,} tokens\nUpload limit: {config.max_upload_mb} MB", {
+            provider = get_current_provider()
+            model = get_model_for_provider(provider)
+            send_text(chat_id, f"⚙️ <b>Settings</b>\\nAI API: <b>{html.escape(provider)}</b>\\nModel: <code>{html.escape(model)}</code>\\nMemory: {config.max_context_messages} messages\\nResponse limit: {int(get_setting('max_tokens', config.ai_max_tokens)):,} tokens\\nUpload limit: {config.max_upload_mb} MB", {
                 "inline_keyboard": [[{"text": "🧹 Clear chat", "callback_data": "clear"}], [{"text": "⬅️ Home", "callback_data": "home"}]]
             }, "HTML")
         elif data == "clear":
@@ -767,8 +778,21 @@ def _handle_callback(callback):
             body = "\n".join("{} — {}".format(x.get("chat_id"), x.get("url")) for x in entries) or "No required channels/groups configured."
             send_text(chat_id, "📢 <b>Force-join management</b>\n{}\n\n/forceadd @channel https://t.me/channel\n/forceremove @channel\n/forcelist\n\nThe bot must be an administrator in every required destination.".format(html.escape(body)), parse_mode="HTML")
         elif data == "own_ai":
-            model = get_setting("model", config.apinex_model)
-            send_text(chat_id, f"🧠 Current model: <code>{html.escape(model)}</code>\nChange: /model MODEL_ID\nUpdate behavior: /prompt YOUR INSTRUCTIONS", parse_mode="HTML")
+            provider = get_current_provider()
+            model = get_model_for_provider(provider)
+            rows = [[
+                {"text": "APInex" + (" ✓" if provider == "apinex" else ""), "callback_data": "own_provider_apinex", "style": "primary"},
+                {"text": "Grok / xAI" + (" ✓" if provider == "xai" else ""), "callback_data": "own_provider_xai", "style": "success"},
+            ]]
+            send_text(chat_id, f"🧠 <b>AI provider settings</b>\\nActive API: <b>{html.escape(provider)}</b>\\nModel: <code>{html.escape(model)}</code>\\n\\nSwitch API with the buttons or /provider apinex|xai.\\nChange model with /model MODEL_ID.\\nUpdate behavior with /prompt TEXT.", {"inline_keyboard": rows}, "HTML")
+        elif data in {"own_provider_apinex", "own_provider_xai"}:
+            provider = "apinex" if data.endswith("apinex") else "xai"
+            if not is_provider_configured(provider):
+                required = "APINEX_API_KEY" if provider == "apinex" else "XAI_API_KEY"
+                send_text(chat_id, f"⚠️ {provider} is not configured. Add {required} in Render environment variables.")
+            else:
+                set_setting("provider", provider, user_id)
+                send_text(chat_id, f"✅ Active AI API switched to <b>{provider}</b>.\\nModel: <code>{html.escape(get_model_for_provider(provider))}</code>", parse_mode="HTML")
         elif data == "own_maintenance":
             state = get_setting("maintenance", "off")
             send_text(chat_id, f"🔧 Maintenance is currently {state.upper()}.\nUse /maintenance on or /maintenance off.")
