@@ -234,8 +234,8 @@ ZIP_REQUEST_RE = re.compile(
 
 def _safe_output_path(name):
     """Keep useful project folders while rejecting absolute/traversal paths."""
-    raw = str(name or "").replace("\\\\", "/").strip().strip("`'\\"")
-    if not raw or raw.startswith("/") or re.match(r"^[A-Za-z]:", raw) or "\\x00" in raw:
+    raw = str(name or "").replace("\\", "/").strip().strip("\`'\"")
+    if not raw or raw.startswith("/") or re.match(r"^[A-Za-z]:", raw) or "\x00" in raw:
         return None
     parts = raw.split("/")
     if any(part in {"", ".", ".."} for part in parts):
@@ -273,20 +273,21 @@ def _should_package_code(blocks, answer, user_prompt):
 
 
 def _project_readme(files, answer):
-    names = "\\n".join(f"- `{name}`" for name, _ in files)
-    notes = re.sub(r"(?s)```.*?```", "", str(answer or "")).strip()
+    names = "\n".join(f"- \`{name}\`" for name, _ in files)
+    fence = chr(96) * 3
+    notes = re.sub(r"(?s)" + fence + r".*?" + fence, "", str(answer or "")).strip()
     notes = notes[:3500] if notes else "No additional setup notes were provided."
     return (
-        "# ZenoAI generated project\\n\\n"
-        "This archive contains source files generated for your request. Review the files before running them.\\n\\n"
-        "## Included files\\n" + names + "\\n\\n"
-        "## Setup instructions\\n"
-        "1. Extract this ZIP into a new folder.\\n"
-        "2. Open the folder and check its dependency/configuration files (for example, `requirements.txt`, `pyproject.toml`, or `package.json`).\\n"
-        "3. Install dependencies using the package manager for the project. For Python, a typical command is `python -m pip install -r requirements.txt`; for Node.js, use `npm install` when `package.json` is present.\\n"
-        "4. If `.env.example` is included, copy it to `.env` and fill in your own values. Never share or commit real API keys/passwords.\\n"
-        "5. Read the generation notes below for the intended entry point and run command. The exact command depends on the files included.\\n\\n"
-        "## Generation notes\\n" + notes + "\\n"
+        "# ZenoAI generated project\n\n"
+        "This archive contains source files generated for your request. Review the files before running them.\n\n"
+        "## Included files\n" + names + "\n\n"
+        "## Setup instructions\n"
+        "1. Extract this ZIP into a new folder.\n"
+        "2. Open the folder and check its dependency/configuration files (for example, \`requirements.txt\`, \`pyproject.toml\`, or \`package.json\`).\n"
+        "3. Install dependencies using the package manager for the project. For Python, a typical command is \`python -m pip install -r requirements.txt\`; for Node.js, use \`npm install\` when \`package.json\` is present.\n"
+        "4. If \`.env.example\` is included, copy it to \`.env\` and fill in your own values. Never share or commit real API keys/passwords.\n"
+        "5. Read the generation notes below for the intended entry point and run command. The exact command depends on the files included.\n\n"
+        "## Generation notes\n" + notes + "\n"
     )
 
 
@@ -317,7 +318,6 @@ def _build_code_artifact(answer, user_prompt):
     archive.seek(0)
     archive.name = "zenoai_project.zip"
     return ("zip", archive, len(files))
-
 
 def _send_document(chat_id, file_obj, filename, caption, mime_type="application/octet-stream"):
     file_obj.seek(0)
@@ -501,17 +501,20 @@ def send_long_answer(chat_id, answer, user_prompt=""):
     artifact = _build_code_artifact(answer, user_prompt)
     if artifact:
         _, file_obj, file_count = artifact
-        notes = re.sub(r"(?s)```.*?```", "", answer).strip()
+        with zipfile.ZipFile(file_obj) as bundle:
+            source_count = sum(1 for name in bundle.namelist() if name.lower() != "readme.md")
+        fence = chr(96) * 3
+        notes = re.sub(r"(?s)" + fence + r".*?" + fence, "", answer).strip()
         summary = (
-            "📦 <b>Your project ZIP is ready.</b>\\n"
-            f"📁 Source files: <b>{file_count - 1 if 'README.md' in zipfile.ZipFile(file_obj).namelist() else file_count}</b>\\n"
-            "📘 A README.md is included with setup guidance.\\n\\n"
-            "1. Download and extract the ZIP.\\n"
-            "2. Open the extracted folder in your code editor.\\n"
-            "3. Follow README.md to install dependencies and run the project.\\n"
+            "📦 <b>Your project ZIP is ready.</b>\n"
+            f"📁 Source files: <b>{source_count}</b>\n"
+            "📘 A README.md is included with setup guidance.\n\n"
+            "1. Download and extract the ZIP.\n"
+            "2. Open the extracted folder in your code editor.\n"
+            "3. Follow README.md to install dependencies and run the project.\n"
         )
         if notes:
-            summary += "\\n<b>Generation notes</b>\\n" + html.escape(notes[:1800])
+            summary += "\n<b>Generation notes</b>\n" + html.escape(notes[:1800])
         send_text(chat_id, summary, parse_mode="HTML")
         _send_document(chat_id, file_obj, "zenoai_project.zip", "📦 Complete generated project + README")
         return
