@@ -325,11 +325,85 @@ def _send_rich_markdown(chat_id, markdown):
     }, timeout=90)
 
 
+def _markdown_preview_html(markdown):
+    """Convert common Markdown to safe Telegram HTML for live group previews."""
+    text = str(markdown or "")
+    fence = chr(96) * 3
+    code_blocks = []
+
+    def hold_code(match):
+        language = (match.group(1) or "").strip()
+        code = match.group(2) or ""
+        lang_attr = ' class="language-' + html.escape(language, quote=True) + '"' if re.fullmatch(r"[A-Za-z0-9_+-]{1,30}", language) else ""
+        token = f"ZXCODEBLOCK{len(code_blocks)}ZX"
+        code_blocks.append("<pre><code" + lang_attr + ">" + html.escape(code) + "</code></pre>")
+        return token
+
+    text = re.sub(
+        r"(?s)" + re.escape(fence) + r"([A-Za-z0-9_+-]*)\n(.*?)(?:" + re.escape(fence) + r"|$)",
+        hold_code,
+        text,
+    )
+    text = html.escape(text)
+    text = re.sub(r"(?m)^#{1,6}\s+(.+)$", r"<b>\1</b>", text)
+    text = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", text)
+    text = re.sub(r"(?<!\*)\*([^*\n]+)\*(?!\*)", r"<i>\1</i>", text)
+    text = re.sub(r"`([^`\n]+)`", r"<code>\1</code>", text)
+    text = re.sub(r"(?m)^\s*[-*]\s+", "• ", text)
+    for index, block in enumerate(code_blocks):
+        text = text.replace(f"ZXCODEBLOCK{index}ZX", block)
+    return text
+
+
 def _send_rich_fallback(chat_id, markdown):
-    plain = re.sub(r"(?m)^#{1,6}\s*", "", markdown)
-    plain = plain.replace(chr(96) * 3, "")
-    for offset in range(0, len(plain), MAX_MESSAGE):
-        send_text(chat_id, html.escape(plain[offset:offset + MAX_MESSAGE]), parse_mode="HTML")
+    """Fallback that preserves headings, emphasis, inline code and code blocks."""
+    converted = _markdown_preview_html(markdown)
+    for offset in range(0, len(converted), MAX_MESSAGE):
+        chunk = converted[offset:offset + MAX_MESSAGE]
+        send_text(chat_id, chunk, parse_mode="HTML")
+
+
+def _make_group_live_streamer(chat_id):
+    """Show a live, editable answer preview in groups (draft API is private-only)."""
+    try:
+        placeholder = send_text(chat_id, "✍️ <b>ZenoAI is writing a response…</b>", parse_mode="HTML")
+        message_id = (placeholder or {}).get("message_id")
+    except Exception:
+        log.debug("Could not create group live-preview message", exc_info=True)
+        message_id = None
+
+    state = {"text": "", "last": 0.0, "disabled": not bool(message_id)}
+
+    def on_delta(delta):
+        if state["disabled"]:
+            return
+        state["text"] += delta
+        now = time.monotonic()
+        if len(state["text"]) > RICH_MESSAGE_LIMIT or now - state["last"] < 0.9 or len(state["text"]) < 80:
+            return
+        preview = state["text"][-3500:]
+        try:
+            _api("editMessageText", {
+                "chat_id": chat_id,
+                "message_id": message_id,
+                "text": _markdown_preview_html(preview),
+                "parse_mode": "HTML",
+                "disable_web_page_preview": True,
+            }, timeout=15)
+            state["last"] = now
+        except Exception:
+            state["disabled"] = True
+            log.debug("Group live preview unavailable; final rich response will still be sent", exc_info=True)
+
+    def cleanup():
+        if message_id:
+            try:
+                _api("deleteMessage", {"chat_id": chat_id, "message_id": message_id})
+            except Exception:
+                log.debug("Could not remove group live preview", exc_info=True)
+
+    on_delta.cleanup = cleanup
+    return on_delta
 
 
 def _make_rich_draft_streamer(chat_id, chat_type):
@@ -902,8 +976,12 @@ def _handle_group_message(message):
             _analyze_upload({**message, 'chat': chat}, document, _group_session_id(chat_id, user_id))
             return
         session_id = _group_session_id(chat_id, user_id)
-        answer = ask_ai(session_id, prompt, on_delta=None)
-        send_long_answer(chat_id, answer, prompt)
+        live_preview = _make_group_live_streamer(chat_id)
+        try:
+            answer = ask_ai(session_id, prompt, on_delta=live_preview)
+            send_long_answer(chat_id, answer, prompt)
+        finally:
+            live_preview.cleanup()
     except AIProviderError as exc:
         send_text(chat_id, exc.telegram_message(), parse_mode='HTML')
     except Exception:
