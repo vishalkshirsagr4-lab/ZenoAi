@@ -193,6 +193,11 @@ CODE_REQUEST_RE = re.compile(
     r"\b(write|create|generate|build|implement|code|program|script|develop)\b",
     re.IGNORECASE,
 )
+PROJECT_REQUEST_RE = re.compile(
+    r"\b(project|application|app|website|web\s*app|dashboard|telegram\s+bot|discord\s+bot|"
+    r"api|backend|frontend|full[- ]stack|mobile\s+app|desktop\s+app)\b",
+    re.IGNORECASE,
+)
 FILE_HINT_RE = re.compile(
     r"^\s*(?:#|//|/\*|<!--|;|--)?\s*(?:file|filename|path)\s*:\s*([^\s*]+)",
     re.IGNORECASE,
@@ -242,7 +247,9 @@ def _safe_output_path(name):
         return None
     if any(not re.fullmatch(r"[A-Za-z0-9_.-]{1,100}", part) for part in parts):
         return None
-    if "." not in parts[-1]:
+    if "." not in parts[-1] and parts[-1].lower() not in {
+        "dockerfile", "makefile", "procfile", "justfile", "license"
+    }:
         return None
     return "/".join(parts)
 
@@ -268,8 +275,46 @@ def _unique_output_path(path, used):
 def _should_package_code(blocks, answer, user_prompt):
     if ZIP_REQUEST_RE.search(user_prompt or ""):
         return True
+    # Multi-file apps/projects need their folder structure preserved even when
+    # the source is short; sending those files as separate chat messages is awkward.
+    if PROJECT_REQUEST_RE.search(user_prompt or "") and len(blocks) > 1:
+        return True
     total_chars = sum(len(block.get("content", "")) for block in blocks)
     return total_chars > DIRECT_CODE_MAX_CHARS or len(blocks) > DIRECT_CODE_MAX_FILES
+
+
+def _project_tree_paths(answer):
+    """Read explicit file paths from the PROJECT STRUCTURE section."""
+    fence = chr(96) * 3
+    before_code = str(answer or "").split(fence, 1)[0]
+    lines = before_code.splitlines()
+    in_tree = False
+    paths = []
+    allowed_special = {"dockerfile", "makefile", "procfile", "requirements.txt", "readme.md", ".gitignore"}
+    for line in lines:
+        stripped = line.strip()
+        if re.search(r"project\s+(?:structure|tree|files)", stripped, re.IGNORECASE):
+            in_tree = True
+            continue
+        if not in_tree:
+            continue
+        if not stripped:
+            if paths:
+                break
+            continue
+        candidate = re.sub(r"^[\s|+\-]*", "", stripped)
+        candidate = re.sub(r"^[├└│─]+", "", candidate).strip()
+        candidate = candidate.split("  ", 1)[0].strip().strip(chr(96))
+        candidate = candidate.rstrip("/")
+        if not candidate:
+            continue
+        base = candidate.rsplit("/", 1)[-1].lower()
+        if "." not in base and base not in allowed_special:
+            continue
+        safe = _safe_output_path(candidate)
+        if safe and safe not in paths:
+            paths.append(safe)
+    return paths
 
 
 def _project_readme(files, answer):
@@ -300,11 +345,19 @@ def _build_code_artifact(answer, user_prompt):
 
     used = set()
     files = []
+    tree_paths = _project_tree_paths(answer)
     for index, block in enumerate(blocks, 1):
         filename = _safe_output_path(block.get("filename"))
-        if not filename:
+        if not filename and index <= len(tree_paths):
+            filename = tree_paths[index - 1]
+        if not filename and len(blocks) == 1:
             extension = CODE_LANGUAGES.get(block.get("language", "").split("-", 1)[0], ".txt")
-            filename = f"file_{index:02d}{extension}"
+            filename = "main" + extension
+        if not filename:
+            # Do not silently manufacture file_01.py-style names for a project.
+            # Such archives are worse than a visible, copyable model response.
+            log.warning("Project code block %s has no reliable filename; refusing malformed ZIP", index)
+            return None
         filename = _unique_output_path(filename, used)
         files.append((filename, block.get("content", "")))
 
