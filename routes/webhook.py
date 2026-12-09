@@ -780,7 +780,7 @@ def _is_group_trigger(message):
 def _strip_group_mention(text):
     username = _bot_username()
     if username:
-        text = re.sub(r'(?i)(?<![A-Za-z0-9_])@' + re.escape(username) + r'\\b', '', str(text))
+        text = re.sub(r'(?i)(?<![A-Za-z0-9_])@' + re.escape(username) + r'\b', '', str(text))
     return text.strip(' \n\t,:')
 
 def _is_group_admin(chat_id, user_id):
@@ -798,9 +798,9 @@ def _group_help(chat_id):
         '🤖 <b>ZenoAI group assistant</b>\n━━━━━━━━━━━━━━━━━━\n'
         'Mention @ZenoAI or reply to one of my messages to ask a coding question.\n'
         'You can also mention me in a message with a ZIP/source file caption.\n\n'
-        '/groupstatus — check whether AI replies are enabled\\n'
-        '/groupmode on|off — group admins can enable or pause AI\\n'
-        '/groupclear — clear your own conversation memory in this group\\n'
+        '/groupstatus — check whether AI replies are enabled\n'
+        '/groupmode on|off — group admins can enable or pause AI\n'
+        '/groupclear — clear your own conversation memory in this group\n'
         'I stay quiet during normal group conversation.', parse_mode='HTML')
 
 def _handle_group_message(message):
@@ -874,6 +874,7 @@ def _handle_my_chat_member(update):
     status = new_member.get('status')
     register_group(chat, (update.get('from') or {}).get('id'))
     if status in {'member', 'administrator'}:
+        set_group_enabled(chat['id'], True, (update.get('from') or {}).get('id') or config.owner_id)
         send_text(chat['id'], '👋 <b>ZenoAI is ready to help this group.</b>\\nMention me or reply to one of my messages for coding help. Use /grouphelp to see commands. I stay quiet otherwise.', parse_mode='HTML')
     elif status in {'left', 'kicked'}:
         set_group_enabled(chat['id'], False, (update.get('from') or {}).get('id') or config.owner_id)
@@ -891,9 +892,6 @@ def _handle_message(message):
         return
     if _is_group_chat(chat):
         _handle_group_message(message)
-        return
-    if is_banned(user_id):
-        send_text(chat_id, "⛔ Your access to this bot is currently restricted.")
         return
     text = (message.get("text") or message.get("caption") or "").strip()
     if text.startswith("/start"):
