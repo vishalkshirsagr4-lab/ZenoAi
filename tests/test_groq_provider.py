@@ -131,6 +131,7 @@ class GroqProviderTests(unittest.TestCase):
                 {"role": "user", "content": "Create a complete app"},
             ]),
             patch.object(ai, "_request_completion", side_effect=calls) as request,
+            patch.object(ai, "get_setting", return_value=config.ai_max_tokens),
             patch.object(ai, "add_message"),
         ):
             answer = ai.ask_ai(123, "Create a complete app")
