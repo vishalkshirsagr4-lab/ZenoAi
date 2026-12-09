@@ -89,9 +89,9 @@ class GroqProviderTests(unittest.TestCase):
                 self.chat.completions = FakeCompletions()
 
         client = FakeClient()
-        with patch.object(ai, "get_current_provider", return_value="groq"), \\
-             patch.object(ai, "get_model_for_provider", return_value="openai/gpt-oss-20b"), \\
-             patch.object(ai, "_get_client", return_value=client), \\
+        with patch.object(ai, "get_current_provider", return_value="groq"), \
+             patch.object(ai, "get_model_for_provider", return_value="openai/gpt-oss-20b"), \
+             patch.object(ai, "_get_client", return_value=client), \
              patch.object(ai, "get_system_prompt", side_effect=AssertionError("large prompt must not load")):
             provider, model, answer = ai.test_ai()
 
