@@ -227,7 +227,7 @@ def _code_blocks(answer):
 DIRECT_CODE_MAX_CHARS = 9000
 DIRECT_CODE_MAX_FILES = 3
 ZIP_REQUEST_RE = re.compile(
-    r"\\b(zip|zip\\s+file|archive|bundle|downloadable|package\\s+(?:it|the\\s+project))\\b",
+    r"\b(zip|zip\s+file|archive|bundle|downloadable|package\s+(?:it|the\s+project))\b",
     re.IGNORECASE,
 )
 
