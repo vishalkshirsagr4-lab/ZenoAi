@@ -43,6 +43,103 @@ def send_text(chat_id, text, reply_markup=None, parse_mode=None):
         payload["parse_mode"] = parse_mode
     return _api("sendMessage", payload)
 
+def _provider_picker_keyboard():
+    active = get_current_provider()
+    labels = {"apinex": "🟣 APInex", "xai": "🚀 xAI / Grok", "groq": "🟢 Groq / Piko"}
+    styles = {"apinex": "primary", "xai": "success", "groq": "success"}
+    rows = []
+    for provider in ("apinex", "xai", "groq"):
+        configured = is_provider_configured(provider)
+        suffix = " ✓ ACTIVE" if provider == active else ""
+        suffix += "" if configured else " · key missing"
+        rows.append([{
+            "text": labels[provider] + suffix,
+            "callback_data": "own_provider_" + provider,
+            "style": styles[provider],
+        }])
+    rows.append([{"text": "🧠 Choose APInex model", "callback_data": "own_models", "style": "primary"}])
+    rows.append([{"text": "⬅️ AI settings", "callback_data": "own_ai"}])
+    return {"inline_keyboard": rows}
+
+
+def _fetch_apinex_free_models():
+    """Return the live free chat-model catalog exposed by APInex."""
+    if not config.apinex_api_key:
+        raise RuntimeError("APInex is not configured. Add APINEX_API_KEY in Render.")
+    response = HTTP.get(
+        config.apinex_base_url.rstrip("/") + "/models",
+        headers={"Authorization": "Bearer " + config.apinex_api_key},
+        timeout=25,
+    )
+    response.raise_for_status()
+    payload = response.json()
+    entries = payload if isinstance(payload, list) else payload.get("data", payload.get("models", []))
+    if not isinstance(entries, list):
+        raise ValueError("APInex returned an unexpected model-list format.")
+    models = []
+    seen = set()
+    for item in entries:
+        if not isinstance(item, dict):
+            continue
+        model_id = str(item.get("id") or item.get("model") or "").strip()
+        if not model_id.startswith("free/") or len(model_id) > 120 or any(ch.isspace() for ch in model_id):
+            continue
+        if model_id in seen:
+            continue
+        seen.add(model_id)
+        display = str(item.get("name") or item.get("display_name") or model_id).strip()
+        models.append({"id": model_id, "name": display[:48] or model_id})
+    models.sort(key=lambda item: item["name"].lower())
+    return models
+
+
+def _send_apinex_model_picker(chat_id, page=0):
+    models = _fetch_apinex_free_models()
+    if not models:
+        send_text(chat_id, "⚠️ APInex did not return any free/ chat models for this API key.")
+        return
+    page_size = 8
+    page_count = (len(models) + page_size - 1) // page_size
+    page = max(0, min(int(page), page_count - 1))
+    start = page * page_size
+    current = get_model_for_provider("apinex")
+    rows = []
+    for offset in range(start, min(start + page_size, len(models)), 2):
+        row = []
+        for index in range(offset, min(offset + 2, len(models))):
+            item = models[index]
+            active = " ✓" if item["id"] == current else ""
+            label = item["name"][:30] + active
+            callback = "own_model_select_" + str(index)
+            row.append({"text": label, "callback_data": callback, "style": "success" if active else "primary"})
+        rows.append(row)
+    navigation = []
+    if page > 0:
+        navigation.append({"text": "⬅️ Previous", "callback_data": "own_model_page_" + str(page - 1)})
+    if page + 1 < page_count:
+        navigation.append({"text": "Next ➡️", "callback_data": "own_model_page_" + str(page + 1)})
+    if navigation:
+        rows.append(navigation)
+    rows.append([{"text": "🔄 Refresh models", "callback_data": "own_model_page_" + str(page)}])
+    rows.append([{"text": "⬅️ Provider settings", "callback_data": "own_ai"}])
+    active_provider = get_current_provider()
+    note = (
+        "Selecting a model will activate APInex automatically."
+        if active_provider != "apinex"
+        else "Tap a model below to activate it."
+    )
+    send_text(
+        chat_id,
+        "🧠 <b>APInex free model library</b>\n"
+        "━━━━━━━━━━━━━━━━━━\n"
+        f"📚 Available free models: <b>{len(models)}</b>\n"
+        f"📄 Page: <b>{page + 1}/{page_count}</b>\n\n"
+        + note
+        + "\n\n<code>free/...</code> models are loaded live from your APInex account.",
+        {"inline_keyboard": rows},
+        "HTML",
+    )
+
 
 CODE_LANGUAGES = {
     "python": ".py", "py": ".py", "javascript": ".js", "js": ".js",
@@ -446,8 +543,8 @@ def _admin_help(chat_id, owner):
         lines += [
             "", "👑 <b>Owner-only commands</b>",
             "/addadmin USER_ID and /removeadmin USER_ID",
-            "/provider apinex|xai|groq — switch the active AI API",
-            "/model MODEL_ID — change the active provider model",
+            "/provider — open the provider button picker (or /provider apinex|xai|groq)",
+            "/model — open the live APInex free-model picker; /model MODEL_ID sets a manual model",
             "/testai — test the active provider, model and behavior prompt",
             "/tokens NUMBER — set maximum response tokens (provider limits apply)",
             "/prompt TEXT — replace AI system instructions",
@@ -525,19 +622,47 @@ def _admin_command(message, text, user_id):
             log.exception("Owner AI provider test failed")
             send_text(chat_id, "⚠️ AI provider test failed before a response. Check Render logs.")
     elif command == "/provider" and owner:
+        if not arg:
+            send_text(
+                chat_id,
+                "🎛 <b>Choose your AI provider</b>\n━━━━━━━━━━━━━━━━━━\n"
+                "Tap a provider to switch instantly. Your model settings for each provider are saved separately.",
+                _provider_picker_keyboard(),
+                "HTML",
+            )
+            return
         provider = arg.lower()
         if provider not in {"apinex", "xai", "groq"}:
-            send_text(chat_id, "Usage: /provider apinex OR /provider xai OR /provider groq")
+            send_text(chat_id, "Open /provider without arguments to choose from the buttons.")
             return
         if not is_provider_configured(provider):
             required = {"apinex": "APINEX_API_KEY", "xai": "XAI_API_KEY", "groq": "GROQ_API_KEY"}[provider]
             send_text(chat_id, f"⚠️ {provider} is not configured. Add {required} in Render environment variables, then restart the service.")
             return
         set_setting("provider", provider, user_id)
-        send_text(chat_id, f"✅ Active AI API switched to <b>{html.escape(provider)}</b>.\nModel: <code>{html.escape(get_model_for_provider(provider))}</code>\nChat history and other bot features are unchanged.", parse_mode="HTML")
+        send_text(
+            chat_id,
+            f"✅ <b>Active provider: {html.escape(provider)}</b>\n"
+            f"🤖 Model: <code>{html.escape(get_model_for_provider(provider))}</code>\n"
+            "Choose another provider below whenever you want to switch.",
+            _provider_picker_keyboard(),
+            "HTML",
+        )
     elif command == "/model" and owner:
-        if not arg or len(arg) > 120 or any(ch.isspace() for ch in arg):
-            send_text(chat_id, "Usage: /model provider-model-id")
+        if not arg:
+            try:
+                _send_apinex_model_picker(chat_id)
+            except Exception as exc:
+                log.warning("Could not load APInex model catalog: %s", exc)
+                send_text(
+                    chat_id,
+                    "⚠️ Could not load APInex free models. Check APINEX_API_KEY and try /model again.\n"
+                    + html.escape(str(exc)[:300]),
+                    parse_mode="HTML",
+                )
+            return
+        if len(arg) > 120 or any(ch.isspace() for ch in arg):
+            send_text(chat_id, "Usage: /model or /model provider-model-id")
             return
         provider = get_current_provider()
         set_setting(f"model:{provider}", arg, user_id)
@@ -780,12 +905,50 @@ def _handle_callback(callback):
         elif data == "own_ai":
             provider = get_current_provider()
             model = get_model_for_provider(provider)
-            rows = [[
-                {"text": "APInex" + (" ✓" if provider == "apinex" else ""), "callback_data": "own_provider_apinex", "style": "primary"},
-                {"text": "Grok / xAI" + (" ✓" if provider == "xai" else ""), "callback_data": "own_provider_xai", "style": "success"},
-                {"text": "Groq / Piko" + (" ✓" if provider == "groq" else ""), "callback_data": "own_provider_groq", "style": "success"},
-            ]]
-            send_text(chat_id, f"🧠 <b>AI provider settings</b>\nActive API: <b>{html.escape(provider)}</b>\nModel: <code>{html.escape(model)}</code>\n\nSwitch API with the buttons or /provider apinex|xai|groq.\nChange model with /model MODEL_ID.\nUpdate behavior with /prompt TEXT.", {"inline_keyboard": rows}, "HTML")
+            send_text(
+                chat_id,
+                "🧠 <b>ZenoAI engine control</b>\n━━━━━━━━━━━━━━━━━━\n"
+                f"⚡ Active provider: <b>{html.escape(provider)}</b>\n"
+                f"🤖 Active model: <code>{html.escape(model)}</code>\n\n"
+                "Switch providers or open the APInex free-model library below. "
+                "Each provider keeps its own saved model.",
+                _provider_picker_keyboard(),
+                "HTML",
+            )
+        elif data == "own_models":
+            try:
+                _send_apinex_model_picker(chat_id)
+            except Exception as exc:
+                log.warning("Could not load APInex model catalog: %s", exc)
+                send_text(chat_id, "⚠️ Could not load APInex models. Check APINEX_API_KEY and retry.", parse_mode="HTML")
+        elif data.startswith("own_model_page_"):
+            try:
+                _send_apinex_model_picker(chat_id, int(data.rsplit("_", 1)[1]))
+            except Exception:
+                log.exception("APInex model page could not be loaded")
+                send_text(chat_id, "⚠️ Could not refresh APInex models. Please try /model again.")
+        elif data.startswith("own_model_select_"):
+            try:
+                index = int(data.rsplit("_", 1)[1])
+                models = _fetch_apinex_free_models()
+                if index < 0 or index >= len(models):
+                    raise ValueError("That model is no longer in the live APInex catalog. Refresh the list.")
+                selected = models[index]["id"]
+                set_setting("provider", "apinex", user_id)
+                set_setting("model:apinex", selected, user_id)
+                set_setting("model", selected, user_id)
+                send_text(
+                    chat_id,
+                    "✅ <b>APInex model activated</b>\n"
+                    f"🤖 Model: <code>{html.escape(selected)}</code>\n"
+                    "⚡ Active provider: <b>APInex</b>\n\n"
+                    "Your next message will use this model.",
+                    _provider_picker_keyboard(),
+                    "HTML",
+                )
+            except Exception as exc:
+                log.warning("APInex model selection failed: %s", exc)
+                send_text(chat_id, "⚠️ Could not activate that model: " + html.escape(str(exc)[:250]), parse_mode="HTML")
         elif data in {"own_provider_apinex", "own_provider_xai", "own_provider_groq"}:
             provider = "apinex" if data.endswith("apinex") else "xai" if data.endswith("xai") else "groq"
             if not is_provider_configured(provider):
@@ -793,7 +956,14 @@ def _handle_callback(callback):
                 send_text(chat_id, f"⚠️ {provider} is not configured. Add {required} in Render environment variables.")
             else:
                 set_setting("provider", provider, user_id)
-                send_text(chat_id, f"✅ Active AI API switched to <b>{provider}</b>.\nModel: <code>{html.escape(get_model_for_provider(provider))}</code>", parse_mode="HTML")
+                send_text(
+                    chat_id,
+                    f"✅ <b>Active provider: {html.escape(provider)}</b>\n"
+                    f"🤖 Model: <code>{html.escape(get_model_for_provider(provider))}</code>\n\n"
+                    "You can switch again using the provider buttons.",
+                    _provider_picker_keyboard(),
+                    "HTML",
+                )
         elif data == "own_maintenance":
             state = get_setting("maintenance", "off")
             send_text(chat_id, f"🔧 Maintenance is currently {state.upper()}.\nUse /maintenance on or /maintenance off.")
