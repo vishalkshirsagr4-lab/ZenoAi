@@ -511,7 +511,7 @@ def _download_telegram_file(file_id):
     return b"".join(chunks)
 
 
-def _analyze_upload(message, document):
+def _analyze_upload(message, document, session_id=None):
     chat_id = message["chat"]["id"]
     filename = document.get("file_name") or "uploaded-file"
     send_text(chat_id, "📥 <b>File received.</b> Downloading and checking its contents safely…", parse_mode="HTML")
@@ -531,7 +531,7 @@ def _analyze_upload(message, document):
         task = f"Review {filename}: explain its purpose, identify concrete bugs and risks, and suggest corrected code."
     send_text(chat_id, "🧠 <b>File read successfully.</b> ZenoAI is analyzing it now…", parse_mode="HTML")
     draft = _make_rich_draft_streamer(chat_id, (message.get("chat") or {}).get("type"))
-    send_long_answer(chat_id, ask_ai(chat_id, task, extra_context=context, on_delta=draft), task)
+    send_long_answer(chat_id, ask_ai(session_id or chat_id, task, extra_context=context, on_delta=draft), task)
 
 
 def _admin_help(chat_id, owner):
@@ -771,7 +771,7 @@ def _bot_username():
 def _is_group_trigger(message):
     text = str(message.get('text') or message.get('caption') or '')
     username = _bot_username()
-    if username and re.search(r'(?i)(?<![A-Za-z0-9_])@' + re.escape(username) + r'\\b', text):
+    if username and re.search(r'(?i)(?<![A-Za-z0-9_])@' + re.escape(username) + r'\b', text):
         return True
     reply = message.get('reply_to_message') or {}
     sender = reply.get('from') or {}
@@ -781,7 +781,7 @@ def _strip_group_mention(text):
     username = _bot_username()
     if username:
         text = re.sub(r'(?i)(?<![A-Za-z0-9_])@' + re.escape(username) + r'\\b', '', str(text))
-    return text.strip(' \\n\\t,:')
+    return text.strip(' \n\t,:')
 
 def _is_group_admin(chat_id, user_id):
     if is_admin(user_id):
@@ -795,9 +795,9 @@ def _is_group_admin(chat_id, user_id):
 
 def _group_help(chat_id):
     send_text(chat_id,
-        '🤖 <b>ZenoAI group assistant</b>\\n━━━━━━━━━━━━━━━━━━\\n'
-        'Mention @ZenoAI or reply to one of my messages to ask a coding question.\\n'
-        'You can also mention me in a message with a ZIP/source file caption.\\n\\n'
+        '🤖 <b>ZenoAI group assistant</b>\n━━━━━━━━━━━━━━━━━━\n'
+        'Mention @ZenoAI or reply to one of my messages to ask a coding question.\n'
+        'You can also mention me in a message with a ZIP/source file caption.\n\n'
         '/groupstatus — check whether AI replies are enabled\\n'
         '/groupmode on|off — group admins can enable or pause AI\\n'
         '/groupclear — clear your own conversation memory in this group\\n'
@@ -855,7 +855,7 @@ def _handle_group_message(message):
     document = message.get('document')
     try:
         if document:
-            _analyze_upload({**message, 'chat': chat}, document)
+            _analyze_upload({**message, 'chat': chat}, document, _group_session_id(chat_id, user_id))
             return
         session_id = _group_session_id(chat_id, user_id)
         answer = ask_ai(session_id, prompt, on_delta=None)
@@ -886,6 +886,9 @@ def _handle_message(message):
     if not chat_id or not user_id:
         return
     register_user(user)
+    if is_banned(user_id):
+        send_text(chat_id, '⛔ Your access to this bot is currently restricted.')
+        return
     if _is_group_chat(chat):
         _handle_group_message(message)
         return
