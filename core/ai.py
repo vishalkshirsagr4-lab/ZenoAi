@@ -121,6 +121,19 @@ def _messages_for(chat_id, user_text, extra_context=None):
     return messages
 
 
+def _content_to_text(content):
+    """Normalize plain-text and multipart OpenAI-compatible response content."""
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        parts = []
+        for item in content:
+            value = item.get("text", "") if isinstance(item, dict) else getattr(item, "text", "")
+            if isinstance(value, str) and value:
+                parts.append(value)
+        return "\n".join(parts)
+    return str(content or "")
+
 def test_ai():
     """Test APInex using the currently saved behavior prompt, without chat history."""
     model = get_setting("model", config.apinex_model)
@@ -134,12 +147,8 @@ def test_ai():
             messages=messages,
             max_tokens=64,
         )
-        answer = response.choices[0].message.content
-        if isinstance(answer, list):
-            answer = "\n".join(
-                part.get("text", "") for part in answer if isinstance(part, dict)
-            )
-        if not str(answer or "").strip():
+        answer = _content_to_text(response.choices[0].message.content)
+        if not answer.strip():
             raise RuntimeError("Provider returned an empty response.")
         return model, str(answer).strip()
     except AIProviderError:
@@ -195,9 +204,7 @@ def ask_ai(chat_id, user_text, extra_context=None, on_delta=None):
         except Exception as exc:
             raise _provider_error(exc, model, "completion request") from exc
 
-    if isinstance(answer, list):
-            answer = "\n".join(
-    answer = (answer or "").strip()
+    answer = _content_to_text(answer).strip()
     if not answer:
         raise AIProviderError(model, "response validation", detail="The provider returned an empty response.")
     add_message(chat_id, "user", str(user_text)[:12000])
