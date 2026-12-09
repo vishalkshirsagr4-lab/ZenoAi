@@ -22,6 +22,7 @@ FILE_API = f"https://api.telegram.org/file/bot{config.bot_token}"
 HTTP = requests.Session()
 HTTP.headers.update({"User-Agent": "ZenoAI-Telegram/1.0"})
 MAX_MESSAGE = 3900
+RICH_MESSAGE_LIMIT = 30000
 
 
 def _api(method, data=None, files=None, timeout=60):
@@ -143,24 +144,114 @@ def _send_document(chat_id, file_obj, filename, caption, mime_type="application/
     )
 
 
+def _split_rich_markdown(text, limit=RICH_MESSAGE_LIMIT):
+    """Split Markdown while keeping fenced code blocks balanced."""
+    fence = chr(96) * 3
+    chunks, current, opened = [], "", None
+    for line in str(text).splitlines(keepends=True):
+        stripped = line.lstrip()
+        is_fence = stripped.startswith(fence) or stripped.startswith("~~~")
+        if len(current) + len(line) > limit and current and not (opened and is_fence):
+            if opened:
+                current += "\n" + opened[0]
+            chunks.append(current)
+            current = (opened[0] + opened[1] + "\n") if opened else ""
+        current += line
+        if is_fence:
+            marker = stripped[:len(stripped) - len(stripped.lstrip(chr(96) + "~"))]
+            info = stripped[len(marker):].strip()
+            if opened is None:
+                opened = (marker, info)
+            elif marker[0] == opened[0][0] and len(marker) >= len(opened[0]):
+                opened = None
+    if current:
+        if opened:
+            current += "\n" + opened[0]
+        chunks.append(current)
+    return chunks or [""]
+
+
+def _add_short_code_copy_buttons(markdown):
+    """Telegram native copy buttons support up to 256 characters."""
+    fence = chr(96) * 3
+    pattern = re.compile(r"(?s)(" + re.escape(fence) + r"([A-Za-z0-9_+#.-]*)\n(.*?)" + re.escape(fence) + r")")
+
+    def replace(match):
+        code = match.group(3)
+        if not code or len(code) > 256:
+            return match.group(1)
+        return match.group(1) + '\n<tg-button type="copy_text" text="' + html.escape(code, quote=True) + '">📋 Copy code</tg-button>'
+
+    return pattern.sub(replace, markdown)
+
+
+def _send_rich_markdown(chat_id, markdown):
+    return _api("sendRichMessage", {
+        "chat_id": chat_id,
+        "rich_message": json.dumps({"markdown": markdown}, ensure_ascii=False),
+    }, timeout=90)
+
+
+def _send_rich_fallback(chat_id, markdown):
+    plain = re.sub(r"(?m)^#{1,6}\s*", "", markdown)
+    plain = plain.replace(chr(96) * 3, "")
+    for offset in range(0, len(plain), MAX_MESSAGE):
+        send_text(chat_id, html.escape(plain[offset:offset + MAX_MESSAGE]), parse_mode="HTML")
+
+
+def _make_rich_draft_streamer(chat_id, chat_type):
+    """Throttle temporary rich previews; Telegram drafts are private-chat only."""
+    if chat_type != "private":
+        return None
+    state = {"text": "", "last": 0.0, "disabled": False}
+    draft_id = int(time.time() * 1000) % 2147483647 or 1
+
+    def on_delta(delta):
+        if state["disabled"]:
+            return
+        state["text"] += delta
+        now = time.monotonic()
+        if len(state["text"]) > RICH_MESSAGE_LIMIT or now - state["last"] < 0.8 or len(state["text"]) < 100:
+            return
+        preview = state["text"]
+        fence = chr(96) * 3
+        if preview.count(fence) % 2:
+            preview += "\n" + fence
+        try:
+            _api("sendRichMessageDraft", {
+                "chat_id": chat_id,
+                "draft_id": draft_id,
+                "rich_message": json.dumps({"markdown": preview}, ensure_ascii=False),
+            }, timeout=15)
+            state["last"] = now
+        except Exception:
+            state["disabled"] = True
+            log.debug("Rich streaming preview unavailable", exc_info=True)
+
+    return on_delta
+
+
 def send_long_answer(chat_id, answer, user_prompt=""):
+    answer = str(answer or "").strip()
+    if not answer:
+        send_text(chat_id, "I couldn't produce a response. Please try again.")
+        return
+    try:
+        for chunk in _split_rich_markdown(_add_short_code_copy_buttons(answer)):
+            _send_rich_markdown(chat_id, chunk)
+    except Exception:
+        log.warning("Rich Message delivery failed; using plain-text compatibility output", exc_info=True)
+        _send_rich_fallback(chat_id, answer)
+
+    # Keep source artifacts as an additional convenience, not as a replacement
+    # for the formatted answer displayed directly in the Telegram chat.
     artifact = _build_code_artifact(answer, user_prompt)
     if artifact:
         kind, file_obj, *metadata = artifact
         if kind == "zip":
-            _send_document(chat_id, file_obj, "zenoai_project.zip", "✨ ZenoAI generated project")
+            _send_document(chat_id, file_obj, "zenoai_project.zip", "📦 Generated project source")
         else:
-            _send_document(chat_id, file_obj, file_obj.name, "✨ ZenoAI generated source code", metadata[0])
-        explanation = re.sub(r"(?s)" + re.escape(chr(96) * 3) + r".*?" + re.escape(chr(96) * 3), "", answer).strip()
-        if explanation:
-            send_text(chat_id, explanation[:MAX_MESSAGE])
-        return
-    if len(answer) <= MAX_MESSAGE:
-        return send_text(chat_id, answer)
-    send_text(chat_id, "🧩 The complete response is attached as a text file so the formatting stays intact.")
-    file_obj = io.BytesIO(answer.encode("utf-8"))
-    return _send_document(chat_id, file_obj, "zenoai_answer.txt", "✨ ZenoAI complete response", "text/plain")
-
+            _send_document(chat_id, file_obj, file_obj.name, "💻 Generated source file", metadata[0])
 
 def home_keyboard():
     """Zeno Empire home menu. Button styles are supported by Telegram Bot API 9.4+."""
@@ -340,7 +431,8 @@ def _analyze_upload(message, document):
     else:
         task = f"Review {filename}: explain its purpose, identify concrete bugs and risks, and suggest corrected code."
     send_text(chat_id, "🧠 <b>File read successfully.</b> ZenoAI is analyzing it now…", parse_mode="HTML")
-    send_long_answer(chat_id, ask_ai(chat_id, task, extra_context=context), task)
+    draft = _make_rich_draft_streamer(chat_id, (message.get("chat") or {}).get("type"))
+    send_long_answer(chat_id, ask_ai(chat_id, task, extra_context=context, on_delta=draft), task)
 
 
 def _admin_help(chat_id, owner):
@@ -355,6 +447,7 @@ def _admin_help(chat_id, owner):
             "", "👑 <b>Owner-only commands</b>",
             "/addadmin USER_ID and /removeadmin USER_ID",
             "/model MODEL_ID — change APInex model",
+            "/tokens NUMBER — set maximum response tokens (provider limits apply)",
             "/prompt TEXT — replace AI system instructions",
             "/maintenance on|off",
             "/grant USER_ID DAYS and /revoke USER_ID",
@@ -424,6 +517,12 @@ def _admin_command(message, text, user_id):
             return
         set_setting("model", arg, user_id)
         send_text(chat_id, f"✅ AI model updated to <code>{html.escape(arg)}</code>.", parse_mode="HTML")
+    elif command == "/tokens" and owner:
+        if not arg.isdigit() or not (1024 <= int(arg) <= 32000):
+            send_text(chat_id, "Usage: /tokens 16000 (allowed range: 1024–32000; the API model may enforce a lower limit).")
+            return
+        set_setting("max_tokens", int(arg), user_id)
+        send_text(chat_id, f"✅ Maximum response length set to {int(arg):,} tokens. The provider/model limit still applies.")
     elif command == "/prompt" and owner:
         if not arg:
             send_text(chat_id, "Usage: /prompt Paste your full AI behaviour instructions")
@@ -538,7 +637,7 @@ def _handle_message(message):
     command = text.split(maxsplit=1)[0].split("@", 1)[0].lower() if text else ""
     if command in {
         "/admin", "/stats", "/ban", "/unban", "/broadcast", "/addadmin",
-        "/removeadmin", "/model", "/prompt", "/maintenance", "/audit",
+        "/removeadmin", "/model", "/tokens", "/prompt", "/maintenance", "/audit",
         "/grant", "/revoke", "/forceadd", "/forceremove", "/forcelist", "/limits"
     }:
         if not is_admin(user_id):
@@ -567,8 +666,9 @@ def _handle_message(message):
     try:
         if not is_admin(user_id) and not _membership_gate(chat_id, user_id):
             return
-        send_text(chat_id, "🧠 <b>ZenoAI is thinking…</b>", parse_mode="HTML")
-        send_long_answer(chat_id, ask_ai(chat_id, text), text)
+        draft = _make_rich_draft_streamer(chat_id, chat.get("type"))
+        answer = ask_ai(chat_id, text, on_delta=draft)
+        send_long_answer(chat_id, answer, text)
     except Exception:
         log.exception("AI response failed")
         send_text(chat_id, "⚠️ I couldn't complete that request. Check the APInex key, model ID and account limits.")
@@ -612,7 +712,7 @@ def _handle_callback(callback):
                 send_text(chat_id, "Membership verified. You can now use ZenoAI.", home_keyboard())
         elif data == "settings":
             model = get_setting("model", config.apinex_model)
-            send_text(chat_id, f"⚙️ <b>Settings</b>\nModel: <code>{html.escape(model)}</code>\nMemory: {config.max_context_messages} messages\nUpload limit: {config.max_upload_mb} MB", {
+            send_text(chat_id, f"⚙️ <b>Settings</b>\nModel: <code>{html.escape(model)}</code>\nMemory: {config.max_context_messages} messages\nResponse limit: {int(get_setting('max_tokens', config.ai_max_tokens)):,} tokens\nUpload limit: {config.max_upload_mb} MB", {
                 "inline_keyboard": [[{"text": "🧹 Clear chat", "callback_data": "clear"}], [{"text": "⬅️ Home", "callback_data": "home"}]]
             }, "HTML")
         elif data == "clear":
