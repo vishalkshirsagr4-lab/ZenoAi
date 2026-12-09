@@ -226,7 +226,7 @@ def _messages_for(chat_id, user_text, extra_context=None):
         prompt = (
             "PROJECT BUILD MODE: This is a complete application/project request, not a request for an isolated snippet. "
             "Choose a conventional, minimal architecture and return a coherent runnable project with its real folder paths. "
-            "Do not skip setup files or leave the user to manually arrange the source files.\\n\\n"
+            "Do not skip setup files or leave the user to manually arrange the source files.\n\n"
             + prompt
         )
     if is_code_request:
