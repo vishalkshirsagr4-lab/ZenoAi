@@ -83,9 +83,11 @@ class GroqProviderTests(unittest.TestCase):
 
 
     def test_code_build_contract_is_kept_in_groq_user_prompt(self):
-        with patch.object(ai, "get_current_provider", return_value="groq"), \\
-             patch.object(ai, "get_history", return_value=[]), \\
-             patch.object(ai, "get_system_prompt", return_value="short behavior prompt"):
+        with (
+            patch.object(ai, "get_current_provider", return_value="groq"),
+            patch.object(ai, "get_history", return_value=[]),
+            patch.object(ai, "get_system_prompt", return_value="short behavior prompt"),
+        ):
             messages = ai._messages_for(123, "Build a notes app with a database")
 
         request = messages[-1]["content"]
@@ -93,7 +95,8 @@ class GroqProviderTests(unittest.TestCase):
         self.assertIn("PROJECT BUILD MODE", request)
         self.assertIn("PROJECT STRUCTURE", request)
         self.assertIn("Never use file_01.py", request)
-\n    def test_testai_uses_small_diagnostic_prompt(self):
+
+    def test_testai_uses_small_diagnostic_prompt(self):
         class FakeCompletions:
             def create(self, **kwargs):
                 self.kwargs = kwargs
