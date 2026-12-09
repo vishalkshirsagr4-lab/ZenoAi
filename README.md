@@ -7,7 +7,9 @@ ZenoAI is a Python Telegram bot powered by the APInex OpenAI-compatible API. It 
 - Configurable AI model and a separate editable behavior prompt.
 - Code generation, explanations, debugging and refactoring.
 - ZIP/source-file review with archive traversal, symlink, file-count and size protections. Uploaded code is inspected as text and is never executed.
-- Long answers are delivered as a downloadable text file to avoid Telegram message limits.
+- Rich Telegram answers with headings, Markdown, syntax-highlighted code blocks, tables and long-response chunking.
+- Live response previews in private chats when the API provider supports streaming.
+- Native copy-code buttons for short snippets, plus downloadable source files/ZIPs for generated projects.
 - SQLite conversation history and a Flask health endpoint.
 - Polling runner that removes any existing webhook before calling getUpdates.
 - GitHub Actions checks for Python compilation and ZIP-reader tests.
@@ -29,6 +31,7 @@ Add these environment variables in Render:
 - `MAX_UPLOAD_MB` — optional; default is `15`.
 - `DATABASE_PATH` — optional; default is `data/zenoai.db`.
 - `AI_SYSTEM_PROMPT` — optional inline system instructions.
+- `AI_MAX_TOKENS` — maximum generated response tokens (default `16000`; the selected provider/model may enforce a lower maximum).
 
 For persistent chat history on Render, attach a persistent disk and set `DATABASE_PATH` to a path on that disk, for example `/var/data/zenoai.db`. Without a persistent disk, SQLite data may be lost when the service is replaced.
 
@@ -72,3 +75,10 @@ Owner force-join commands:
 Add the bot as an administrator in every required channel/group. Telegram's `getChatMember` check is only reliable for other users when the bot is an administrator. The bot checks membership before AI requests and uploaded-file analysis; users can tap **I've joined — Verify** after joining. Owner and admins bypass the join and usage gates.
 
 Membership expiry is checked automatically when a user next interacts. Keep the Render persistent disk enabled so membership records and settings survive redeployments.
+
+
+## Rich response delivery
+
+ZenoAI sends final answers through Telegram Rich Messages when supported. It preserves headings, paragraphs, lists, tables, links and fenced code blocks, and automatically splits very long answers into multiple rich messages. In private chats, compatible APInex models can stream a temporary live preview while generating; the complete answer is then sent as a persistent rich message.
+
+Short code snippets (up to Telegram's 256-character native copy-button limit) receive a **Copy code** button. Longer generated source remains visible in formatted code blocks and is also attached as a source file or ZIP when filenames can be determined. The owner can change the response token budget with `/tokens 16000`; the selected model/provider's actual context and output limits still apply. If Rich Messages are unavailable, ZenoAI falls back to readable plain Telegram messages.
