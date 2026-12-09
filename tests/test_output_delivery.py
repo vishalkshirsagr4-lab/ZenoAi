@@ -33,7 +33,7 @@ class SmartCodeDeliveryTests(unittest.TestCase):
 
     def test_explicit_zip_request_packages_even_small_code(self):
         answer = "```python bot.py\nprint('ok')\n```"
-        artifact = webhook._build_code_artifact(answer, "Give me this as a ZIP file")
+        artifact = webhook._build_code_artifact(answer, "Create this as a ZIP file")
         self.assertIsNotNone(artifact)
         self.assertEqual(artifact[0], "zip")
 
