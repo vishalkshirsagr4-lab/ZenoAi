@@ -518,8 +518,8 @@ def _admin_command(message, text, user_id):
             model, answer = test_ai()
             send_text(
                 chat_id,
-                "✅ <b>APInex test successful</b>\\n"
-                f"Model: <code>{html.escape(model)}</code>\\n"
+                "✅ <b>APInex test successful</b>\n"
+                f"Model: <code>{html.escape(model)}</code>\n"
                 f"Response: {html.escape(answer[:500])}",
                 parse_mode="HTML",
             )
