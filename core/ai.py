@@ -40,10 +40,10 @@ def _safe_error_detail(value):
     text = str(value or "Unknown provider error")
     if config.apinex_api_key:
         text = text.replace(config.apinex_api_key, "[redacted]")
-    text = re.sub(r"(?i)Bearer\\s+\\S+", "Bearer [redacted]", text)
+    text = re.sub(r"(?i)Bearer\s+\S+", "Bearer [redacted]", text)
     text = re.sub(r"(?i)sk-[A-Za-z0-9_-]{8,}", "[redacted-key]", text)
-    text = re.sub(r"(?i)(api[_-]?key[=: ]+)\\S+", r"\\1[redacted]", text)
-    return re.sub(r"\\s+", " ", text).strip()[:700]
+    text = re.sub(r"(?i)(api[_-]?key[=: ]+)\S+", r"\1[redacted]", text)
+    return re.sub(r"\s+", " ", text).strip()[:700]
 
 
 def _get_client():
@@ -98,7 +98,7 @@ def _quality_prompt():
 
 def _messages_for(chat_id, user_text, extra_context=None):
     system_prompt = get_system_prompt() + _quality_prompt()
-    if re.search(r"\\b(write|create|generate|build|implement|code|program|script|develop)\\b", str(user_text), re.IGNORECASE):
+    if re.search(r"\b(write|create|generate|build|implement|code|program|script|develop)\b", str(user_text), re.IGNORECASE):
         system_prompt += (
             "\n\nCODE OUTPUT RULES: When the user asks you to write or generate code, "
             "put each complete source file in its own fenced code block and use the correct language tag "
@@ -136,7 +136,7 @@ def test_ai():
         )
         answer = response.choices[0].message.content
         if isinstance(answer, list):
-            answer = "\\n".join(
+            answer = "\n".join(
                 part.get("text", "") for part in answer if isinstance(part, dict)
             )
         if not str(answer or "").strip():
@@ -196,7 +196,7 @@ def ask_ai(chat_id, user_text, extra_context=None, on_delta=None):
             raise _provider_error(exc, model, "completion request") from exc
 
     if isinstance(answer, list):
-        answer = "\\n".join(part.get("text", "") for part in answer if isinstance(part, dict))
+            answer = "\n".join(
     answer = (answer or "").strip()
     if not answer:
         raise AIProviderError(model, "response validation", detail="The provider returned an empty response.")
