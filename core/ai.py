@@ -32,6 +32,15 @@ def get_system_prompt():
 def ask_ai(chat_id, user_text, extra_context=None, on_delta=None):
     history = get_history(chat_id)
     system_prompt = get_system_prompt()
+    system_prompt += (
+        "\\n\\nRESPONSE QUALITY RULES: Be a capable, careful assistant. Start with the direct answer; "
+        "use meaningful Markdown headings for longer answers, short paragraphs, numbered steps, and tables "
+        "when they genuinely improve clarity. Match detail to the task: be concise for simple questions and "
+        "thorough for complex requests. Explain important assumptions and trade-offs. Do not invent test results, "
+        "file contents, API capabilities, or completed actions. If a task is ambiguous, ask one focused question; "
+        "otherwise make sensible assumptions and proceed. Avoid repetitive introductions and generic conclusions. "
+        "Use valid GitHub-flavored Markdown and fenced code blocks with language labels.\\n"
+    )
     if re.search(r"\b(write|create|generate|build|implement|code|program|script|develop)\b", str(user_text), re.IGNORECASE):
         system_prompt += (
             "\n\nCODE OUTPUT RULES: When the user asks you to write or generate code, "
