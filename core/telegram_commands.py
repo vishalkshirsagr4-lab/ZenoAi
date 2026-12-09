@@ -28,7 +28,7 @@ GROUP_COMMANDS = [
     {"command": "grouphelp", "description": "How to use ZenoAI in this group"},
     {"command": "groupstatus", "description": "View this group AI status"},
     {"command": "groupmode", "description": "Group admins: enable or pause AI"},
-    {"command": "groupclear", "description": "Group admins: clear your group session"},
+    {"command": "groupclear", "description": "Clear your own group conversation memory"},
 ]
 OWNER_COMMANDS = ADMIN_COMMANDS + [
     {"command": "addadmin", "description": "Add an admin: /addadmin USER_ID"},
