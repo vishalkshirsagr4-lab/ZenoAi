@@ -50,12 +50,12 @@ class SmartCodeDeliveryTests(unittest.TestCase):
 
     def test_small_multi_file_app_is_always_zipped(self):
         answer = (
-            "PROJECT STRUCTURE\\n"
-            "src/main.py\\n"
-            "static/style.css\\n"
-            "README.md\\n\\n"
-            "```python src/main.py\\nprint('app')\\n```\\n"
-            "```css static/style.css\\nbody { margin: 0; }\\n```"
+            "PROJECT STRUCTURE\n"
+            "src/main.py\n"
+            "static/style.css\n"
+            "README.md\n\n"
+            "```python src/main.py\nprint('app')\n```\n"
+            "```css static/style.css\nbody { margin: 0; }\n```"
         )
         artifact = webhook._build_code_artifact(answer, "Build a small web app")
         self.assertIsNotNone(artifact)
@@ -66,11 +66,11 @@ class SmartCodeDeliveryTests(unittest.TestCase):
 
     def test_project_tree_supplies_missing_fence_filenames(self):
         answer = (
-            "PROJECT STRUCTURE\\n"
-            "src/main.py\\n"
-            "src/helpers.py\\n\\n"
-            "```python\\nprint('main')\\n```\\n"
-            "```python\\ndef helper(): return True\\n```"
+            "PROJECT STRUCTURE\n"
+            "src/main.py\n"
+            "src/helpers.py\n\n"
+            "```python\nprint('main')\n```\n"
+            "```python\ndef helper(): return True\n```"
         )
         artifact = webhook._build_code_artifact(answer, "Create a Python project")
         self.assertIsNotNone(artifact)
@@ -80,8 +80,8 @@ class SmartCodeDeliveryTests(unittest.TestCase):
 
     def test_project_without_reliable_paths_is_not_given_fake_file_names(self):
         answer = (
-            "```python\\nprint('one')\\n```\\n"
-            "```python\\nprint('two')\\n```"
+            "```python\nprint('one')\n```\n"
+            "```python\nprint('two')\n```"
         )
         self.assertIsNone(webhook._build_code_artifact(answer, "Build a Python project"))
 
@@ -94,7 +94,7 @@ class SmartCodeDeliveryTests(unittest.TestCase):
         artifact = webhook._build_code_artifact(answer, "Generate a ZIP project")
         with zipfile.ZipFile(artifact[1]) as archive:
             self.assertNotIn("../outside.py", archive.namelist())
-            self.assertIn("file_01.py", archive.namelist())
+            self.assertIn("main.py", archive.namelist())
 
 
 if __name__ == "__main__":
