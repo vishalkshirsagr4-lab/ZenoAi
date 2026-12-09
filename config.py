@@ -23,7 +23,7 @@ class Config:
     max_archive_files: int = int(os.getenv("MAX_ARCHIVE_FILES", "300"))
     max_file_text_kb: int = int(os.getenv("MAX_FILE_TEXT_KB", "256"))
     max_context_messages: int = int(os.getenv("MAX_CONTEXT_MESSAGES", "12"))
-    ai_max_tokens: int = int(os.getenv("AI_MAX_TOKENS", "8192"))
+    ai_max_tokens: int = int(os.getenv("AI_MAX_TOKENS", "16000"))
 
 
 config = Config()
