@@ -8,7 +8,7 @@ import requests
 from config import config, validate_config
 from core.storage import boot
 from core.telegram_commands import register_command_menus
-from routes.webhook import _handle_message, _handle_callback
+from routes.webhook import _handle_message, _handle_callback, _handle_my_chat_member
 from app import app as flask_app
 
 API = f"https://api.telegram.org/bot{config.bot_token}"
@@ -63,6 +63,10 @@ def run_polling():
                 for update in updates:
                     offset = update["update_id"] + 1
                     try:
+                        membership_update = update.get("my_chat_member")
+                        if membership_update:
+                            _handle_my_chat_member(membership_update)
+                            continue
                         callback = update.get("callback_query")
                         if callback:
                             log.info("Callback received")
