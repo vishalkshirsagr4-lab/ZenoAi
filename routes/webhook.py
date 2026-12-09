@@ -292,7 +292,7 @@ def _project_readme(files, answer):
 
 
 def _build_code_artifact(answer, user_prompt):
-    if not CODE_REQUEST_RE.search(user_prompt or ""):
+    if not (CODE_REQUEST_RE.search(user_prompt or "") or ZIP_REQUEST_RE.search(user_prompt or "")):
         return None
     blocks = _code_blocks(answer)
     if not blocks or not _should_package_code(blocks, answer, user_prompt):
