@@ -234,7 +234,7 @@ ZIP_REQUEST_RE = re.compile(
 
 def _safe_output_path(name):
     """Keep useful project folders while rejecting absolute/traversal paths."""
-    raw = str(name or "").replace("\\", "/").strip().strip("\`'\"")
+    raw = str(name or "").replace("\\", "/").strip().strip(chr(96) + "'\"")
     if not raw or raw.startswith("/") or re.match(r"^[A-Za-z]:", raw) or "\x00" in raw:
         return None
     parts = raw.split("/")
@@ -273,7 +273,7 @@ def _should_package_code(blocks, answer, user_prompt):
 
 
 def _project_readme(files, answer):
-    names = "\n".join(f"- \`{name}\`" for name, _ in files)
+    names = "\n".join(f"- {name}" for name, _ in files)
     fence = chr(96) * 3
     notes = re.sub(r"(?s)" + fence + r".*?" + fence, "", str(answer or "")).strip()
     notes = notes[:3500] if notes else "No additional setup notes were provided."
@@ -283,9 +283,9 @@ def _project_readme(files, answer):
         "## Included files\n" + names + "\n\n"
         "## Setup instructions\n"
         "1. Extract this ZIP into a new folder.\n"
-        "2. Open the folder and check its dependency/configuration files (for example, \`requirements.txt\`, \`pyproject.toml\`, or \`package.json\`).\n"
-        "3. Install dependencies using the package manager for the project. For Python, a typical command is \`python -m pip install -r requirements.txt\`; for Node.js, use \`npm install\` when \`package.json\` is present.\n"
-        "4. If \`.env.example\` is included, copy it to \`.env\` and fill in your own values. Never share or commit real API keys/passwords.\n"
+        "2. Open the folder and check its dependency/configuration files (for example, requirements.txt, pyproject.toml, or package.json).\n"
+        "3. Install dependencies using the package manager for the project. For Python, a typical command is python -m pip install -r requirements.txt; for Node.js, use npm install when package.json is present.\n"
+        "4. If .env.example is included, copy it to .env and fill in your own values. Never share or commit real API keys/passwords.\n"
         "5. Read the generation notes below for the intended entry point and run command. The exact command depends on the files included.\n\n"
         "## Generation notes\n" + notes + "\n"
     )
