@@ -17,6 +17,12 @@ services:
         sync: false
       - key: XAI_MODEL
         value: grok-4.6
+      - key: GROQ_API_KEY
+        sync: false
+      - key: GROQ_BASE_URL
+        value: https://api.groq.com/openai/v1
+      - key: GROQ_MODEL
+        value: openai/gpt-oss-20b
       - key: DEFAULT_AI_PROVIDER
         value: apinex
       - key: OWNER_ID
