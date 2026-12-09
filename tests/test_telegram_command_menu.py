@@ -1,12 +1,13 @@
 import unittest
 from unittest.mock import patch
 from core import telegram_commands
+from types import SimpleNamespace
 
 class TelegramCommandMenuTests(unittest.TestCase):
     @patch.object(telegram_commands, "_set_commands")
     @patch.object(telegram_commands, "list_admins", return_value=[{"user_id": 222}])
     def test_registers_user_and_scoped_admin_menus(self, admins, set_commands):
-        with patch.object(telegram_commands.config, "owner_id", 111):
+        with patch.object(telegram_commands, "config", SimpleNamespace(owner_id=111, bot_token="test")):
             count = telegram_commands.register_command_menus()
         self.assertEqual(count, 2)
         self.assertEqual(set_commands.call_count, 3)
