@@ -1,4 +1,5 @@
 from pathlib import Path
+import html
 import logging
 import re
 
@@ -23,13 +24,13 @@ class AIProviderError(RuntimeError):
 
     def telegram_message(self):
         status = f"HTTP {self.status_code}" if self.status_code else "connection/stream error"
-        request = f"\nRequest ID: <code>{self.request_id}</code>" if self.request_id else ""
+        request = f"\nRequest ID: <code>{html.escape(str(self.request_id))}</code>" if self.request_id else ""
         return (
             "⚠️ <b>APInex request failed</b>\n"
-            f"Stage: <code>{self.phase}</code>\n"
+            f"Stage: <code>{html.escape(self.phase)}</code>\n"
             f"Status: <code>{status}</code>\n"
-            f"Model: <code>{self.model}</code>\n"
-            f"Reason: {self.detail[:500]}"
+            f"Model: <code>{html.escape(self.model)}</code>\n"
+            f"Reason: {html.escape(self.detail[:500])}"
             f"{request}\n\n"
             "Owner: run /testai to test the saved behavior prompt and model."
         )
