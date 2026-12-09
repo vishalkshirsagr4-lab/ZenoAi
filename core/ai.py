@@ -222,6 +222,13 @@ def _messages_for(chat_id, user_text, extra_context=None):
         )
 
     prompt = str(user_text)
+    if is_code_request and PROJECT_REQUEST_RE.search(str(user_text)):
+        prompt = (
+            "PROJECT BUILD MODE: This is a complete application/project request, not a request for an isolated snippet. "
+            "Choose a conventional, minimal architecture and return a coherent runnable project with its real folder paths. "
+            "Do not skip setup files or leave the user to manually arrange the source files.\\n\\n"
+            + prompt
+        )
     if is_code_request:
         # Put critical build instructions in the user message: Groq's TPM-safe
         # system-prompt truncation keeps only the beginning of the huge behavior
