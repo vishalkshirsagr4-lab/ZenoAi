@@ -47,8 +47,7 @@ class ProviderModelPickerTests(unittest.TestCase):
         response.raise_for_status.assert_called_once()
 
     def test_provider_picker_marks_active_provider(self):
-        with patch.object(webhook, "get_current_provider", return_value="groq"), \\
-             patch.object(webhook, "is_provider_configured", return_value=True):
+        with patch.object(webhook, "get_current_provider", return_value="groq") as current, patch.object(webhook, "is_provider_configured", return_value=True):
             keyboard = webhook._provider_picker_keyboard()
 
         buttons = [button for row in keyboard["inline_keyboard"] for button in row]
