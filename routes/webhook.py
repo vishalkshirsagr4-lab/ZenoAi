@@ -208,8 +208,12 @@ def _code_blocks(answer):
         hint = (match.group(2) or "").strip()
         body = match.group(3).strip("\n\r")
         filename = None
-        if hint and ("/" in hint or "." in hint) and len(hint.split()) == 1:
-            filename = hint.strip(chr(96) + "'\"")
+        if hint:
+            candidate = hint.split()[0].strip(chr(96) + "'\"")
+            if candidate.lower().startswith(("filename=", "file=")):
+                candidate = candidate.split("=", 1)[1]
+            if "/" in candidate or "." in candidate:
+                filename = candidate
         lines = body.splitlines()
         if lines:
             file_match = FILE_HINT_RE.match(lines[0])
@@ -220,52 +224,100 @@ def _code_blocks(answer):
     return blocks
 
 
-def _safe_output_name(name):
-    name = str(name or "").replace("\\", "/").split("/")[-1].strip()
-    if not name or name in {".", ".."} or not re.fullmatch(r"[A-Za-z0-9_.-]{1,100}", name):
+DIRECT_CODE_MAX_CHARS = 9000
+DIRECT_CODE_MAX_FILES = 3
+ZIP_REQUEST_RE = re.compile(
+    r"\b(zip|zip\s+file|archive|bundle|downloadable|package\s+(?:it|the\s+project))\b",
+    re.IGNORECASE,
+)
+
+
+def _safe_output_path(name):
+    """Keep useful project folders while rejecting absolute/traversal paths."""
+    raw = str(name or "").replace("\\", "/").strip().strip(chr(96) + "'\"")
+    if not raw or raw.startswith("/") or re.match(r"^[A-Za-z]:", raw) or "\x00" in raw:
         return None
-    return name if "." in name else None
+    parts = raw.split("/")
+    if any(part in {"", ".", ".."} for part in parts):
+        return None
+    if any(not re.fullmatch(r"[A-Za-z0-9_.-]{1,100}", part) for part in parts):
+        return None
+    if "." not in parts[-1]:
+        return None
+    return "/".join(parts)
+
+
+def _unique_output_path(path, used):
+    if path not in used:
+        used.add(path)
+        return path
+    folder, _, filename = path.rpartition("/")
+    stem, dot, suffix = filename.rpartition(".")
+    if not dot:
+        stem, suffix = filename, "txt"
+    index = 2
+    while True:
+        candidate_name = f"{stem}_{index}.{suffix}"
+        candidate = f"{folder}/{candidate_name}" if folder else candidate_name
+        if candidate not in used:
+            used.add(candidate)
+            return candidate
+        index += 1
+
+
+def _should_package_code(blocks, answer, user_prompt):
+    if ZIP_REQUEST_RE.search(user_prompt or ""):
+        return True
+    total_chars = sum(len(block.get("content", "")) for block in blocks)
+    return total_chars > DIRECT_CODE_MAX_CHARS or len(blocks) > DIRECT_CODE_MAX_FILES
+
+
+def _project_readme(files, answer):
+    names = "\n".join(f"- {name}" for name, _ in files)
+    fence = chr(96) * 3
+    notes = re.sub(r"(?s)" + fence + r".*?" + fence, "", str(answer or "")).strip()
+    notes = notes[:3500] if notes else "No additional setup notes were provided."
+    return (
+        "# ZenoAI generated project\n\n"
+        "This archive contains source files generated for your request. Review the files before running them.\n\n"
+        "## Included files\n" + names + "\n\n"
+        "## Setup instructions\n"
+        "1. Extract this ZIP into a new folder.\n"
+        "2. Open the folder and check its dependency/configuration files (for example, requirements.txt, pyproject.toml, or package.json).\n"
+        "3. Install dependencies using the package manager for the project. For Python, a typical command is python -m pip install -r requirements.txt; for Node.js, use npm install when package.json is present.\n"
+        "4. If .env.example is included, copy it to .env and fill in your own values. Never share or commit real API keys/passwords.\n"
+        "5. Read the generation notes below for the intended entry point and run command. The exact command depends on the files included.\n\n"
+        "## Generation notes\n" + notes + "\n"
+    )
 
 
 def _build_code_artifact(answer, user_prompt):
-    if not CODE_REQUEST_RE.search(user_prompt or ""):
+    if not (CODE_REQUEST_RE.search(user_prompt or "") or ZIP_REQUEST_RE.search(user_prompt or "")):
         return None
     blocks = _code_blocks(answer)
-    if not blocks:
+    if not blocks or not _should_package_code(blocks, answer, user_prompt):
         return None
-    if len(blocks) > 1:
-        files = []
-        for block in blocks:
-            filename = _safe_output_name(block["filename"])
-            if not filename:
-                return None
-            files.append((filename, block["content"]))
-        archive = io.BytesIO()
-        with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as bundle:
-            for filename, content in files:
-                bundle.writestr(filename, content)
-        archive.seek(0)
-        archive.name = "zenoai_project.zip"
-        return ("zip", archive)
-    block = blocks[0]
-    filename = _safe_output_name(block["filename"])
-    if not filename:
-        extension = CODE_LANGUAGES.get(block["language"].split("-", 1)[0])
-        if extension:
-            filename = "main" + extension
-    if not filename:
-        return None
-    extension = "." + filename.rsplit(".", 1)[-1].lower()
-    mime = {
-        ".py": "text/x-python", ".js": "text/javascript", ".ts": "text/typescript",
-        ".java": "text/x-java-source", ".html": "text/html", ".css": "text/css",
-        ".json": "application/json", ".sql": "application/sql", ".sh": "text/x-shellscript",
-        ".xml": "application/xml", ".md": "text/markdown",
-    }.get(extension, "text/plain")
-    output = io.BytesIO(block["content"].encode("utf-8"))
-    output.name = filename
-    return ("file", output, mime)
 
+    used = set()
+    files = []
+    for index, block in enumerate(blocks, 1):
+        filename = _safe_output_path(block.get("filename"))
+        if not filename:
+            extension = CODE_LANGUAGES.get(block.get("language", "").split("-", 1)[0], ".txt")
+            filename = f"file_{index:02d}{extension}"
+        filename = _unique_output_path(filename, used)
+        files.append((filename, block.get("content", "")))
+
+    if not any(name.lower().endswith("readme.md") for name, _ in files):
+        files.append(("README.md", _project_readme(files, answer)))
+
+    archive = io.BytesIO()
+    with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as bundle:
+        for filename, content in files:
+            bundle.writestr(filename, content)
+    archive.seek(0)
+    archive.name = "zenoai_project.zip"
+    return ("zip", archive, len(files))
 
 def _send_document(chat_id, file_obj, filename, caption, mime_type="application/octet-stream"):
     file_obj.seek(0)
@@ -443,22 +495,37 @@ def send_long_answer(chat_id, answer, user_prompt=""):
     if not answer:
         send_text(chat_id, "I couldn't produce a response. Please try again.")
         return
+
+    # Large or explicitly requested projects are delivered as one ZIP instead
+    # of flooding the chat with thousands of lines. Small code stays copyable.
+    artifact = _build_code_artifact(answer, user_prompt)
+    if artifact:
+        _, file_obj, file_count = artifact
+        with zipfile.ZipFile(file_obj) as bundle:
+            source_count = sum(1 for name in bundle.namelist() if name.lower() != "readme.md")
+        fence = chr(96) * 3
+        notes = re.sub(r"(?s)" + fence + r".*?" + fence, "", answer).strip()
+        summary = (
+            "📦 <b>Your project ZIP is ready.</b>\n"
+            f"📁 Source files: <b>{source_count}</b>\n"
+            "📘 A README.md is included with setup guidance.\n\n"
+            "1. Download and extract the ZIP.\n"
+            "2. Open the extracted folder in your code editor.\n"
+            "3. Follow README.md to install dependencies and run the project.\n"
+        )
+        if notes:
+            summary += "\n<b>Generation notes</b>\n" + html.escape(notes[:1800])
+        send_text(chat_id, summary, parse_mode="HTML")
+        _send_document(chat_id, file_obj, "zenoai_project.zip", "📦 Complete generated project + README")
+        return
+
+    # Small snippets and manageable multi-file answers remain in chat for easy copying.
     try:
         for chunk in _split_rich_markdown(_add_short_code_copy_buttons(answer)):
             _send_rich_markdown(chat_id, chunk)
     except Exception:
         log.warning("Rich Message delivery failed; using plain-text compatibility output", exc_info=True)
         _send_rich_fallback(chat_id, answer)
-
-    # Keep source artifacts as an additional convenience, not as a replacement
-    # for the formatted answer displayed directly in the Telegram chat.
-    artifact = _build_code_artifact(answer, user_prompt)
-    if artifact:
-        kind, file_obj, *metadata = artifact
-        if kind == "zip":
-            _send_document(chat_id, file_obj, "zenoai_project.zip", "📦 Generated project source")
-        else:
-            _send_document(chat_id, file_obj, file_obj.name, "💻 Generated source file", metadata[0])
 
 def home_keyboard():
     """Zeno Empire home menu. Button styles are supported by Telegram Bot API 9.4+."""

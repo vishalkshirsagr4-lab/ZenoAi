@@ -248,7 +248,7 @@ def _completion_token_args(provider, limit):
 
 
 def _groq_continuation_messages(messages, partial_answer):
-    """Build a compact continuation request after Groq hits its output cap."""
+    """Build a compact continuation request after a provider hits its output cap."""
     system = next((m.get("content", "") for m in messages if m.get("role") == "system"), "")
     original_user = next((m.get("content", "") for m in reversed(messages) if m.get("role") == "user"), "")
     tail = str(partial_answer or "")[-4500:]
@@ -346,14 +346,14 @@ def ask_ai(chat_id, user_text, extra_context=None, on_delta=None):
 
     answer, finish_reason = _request_completion(provider, request_args, on_delta)
 
-    # GPT-OSS 20B was previously hard-capped at 2,048 completion tokens,
-    # which frequently cut generated applications in the middle. Allow a
-    # larger first response and one bounded continuation when Groq confirms
-    # that the token limit (rather than a natural stop) ended the response.
-    if provider == "groq" and finish_reason == "length":
+    # A length finish means the provider stopped before completing the answer.
+    # Continue once for every provider; keep Groq's continuation smaller to
+    # respect its on-demand TPM budget.
+    if finish_reason == "length":
         continuation_args = dict(request_args)
         continuation_args["messages"] = _groq_continuation_messages(messages, answer)
-        continuation_args.update(_completion_token_args(provider, 3072))
+        continuation_limit = 3072 if provider == "groq" else min(max(2048, config.ai_max_tokens // 2), 6000)
+        continuation_args.update(_completion_token_args(provider, continuation_limit))
         continuation, continuation_reason = _request_completion(
             provider, continuation_args, on_delta
         )
@@ -365,7 +365,7 @@ def ask_ai(chat_id, user_text, extra_context=None, on_delta=None):
                 model,
                 "completion limit",
                 detail=(
-                    "Groq reached its output limit even after automatic continuation. "
+                    "The model reached its output limit even after automatic continuation. "
                     "Ask for the project in smaller parts (for example, one file at a time). "
                     "The incomplete response was not saved as a completed answer."
                 ),
