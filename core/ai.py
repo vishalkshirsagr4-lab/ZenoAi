@@ -196,7 +196,7 @@ def ask_ai(chat_id, user_text, extra_context=None, on_delta=None):
         "temperature": 0.7 if provider == "groq" else 0.3,
     }
     if provider == "groq":
-        request_args.update({"reasoning_effort": "low", "include_reasoning": False})
+        request_args.update({"reasoning_effort": "low"})
     if on_delta:
         pieces = []
         try:
