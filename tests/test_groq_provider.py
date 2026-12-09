@@ -123,14 +123,16 @@ class GroqProviderTests(unittest.TestCase):
             ("partial answer", "length"),
             (" completed", "stop"),
         ]
-        with patch.object(ai, "get_current_provider", return_value="xai"), \\
-             patch.object(ai, "get_model_for_provider", return_value="grok-test"), \\
-             patch.object(ai, "_messages_for", return_value=[
-                 {"role": "system", "content": "system"},
-                 {"role": "user", "content": "Create a complete app"},
-             ]), \\
-             patch.object(ai, "_request_completion", side_effect=calls) as request, \\
-             patch.object(ai, "add_message"):
+        with (
+            patch.object(ai, "get_current_provider", return_value="xai"),
+            patch.object(ai, "get_model_for_provider", return_value="grok-test"),
+            patch.object(ai, "_messages_for", return_value=[
+                {"role": "system", "content": "system"},
+                {"role": "user", "content": "Create a complete app"},
+            ]),
+            patch.object(ai, "_request_completion", side_effect=calls) as request,
+            patch.object(ai, "add_message"),
+        ):
             answer = ai.ask_ai(123, "Create a complete app")
 
         self.assertEqual(answer, "partial answer completed")
