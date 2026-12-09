@@ -13,7 +13,8 @@ from core.storage import (
     clear_history, register_user, is_banned, is_admin, add_admin, remove_admin,
     set_banned, stats, list_admins, set_setting, get_setting, subscribers,
     set_subscription, recent_audit, get_membership, consume_ai_request,
-    grant_membership, revoke_membership, membership_stats,
+    grant_membership, revoke_membership, membership_stats, register_group,
+    get_group, set_group_enabled,
 )
 
 log = logging.getLogger("zeno.telegram")
@@ -22,6 +23,7 @@ FILE_API = f"https://api.telegram.org/file/bot{config.bot_token}"
 HTTP = requests.Session()
 HTTP.headers.update({"User-Agent": "ZenoAI-Telegram/1.0"})
 MAX_MESSAGE = 3900
+_BOT_USERNAME = None
 RICH_MESSAGE_LIMIT = 30000
 
 
@@ -509,7 +511,7 @@ def _download_telegram_file(file_id):
     return b"".join(chunks)
 
 
-def _analyze_upload(message, document):
+def _analyze_upload(message, document, session_id=None):
     chat_id = message["chat"]["id"]
     filename = document.get("file_name") or "uploaded-file"
     send_text(chat_id, "📥 <b>File received.</b> Downloading and checking its contents safely…", parse_mode="HTML")
@@ -529,7 +531,7 @@ def _analyze_upload(message, document):
         task = f"Review {filename}: explain its purpose, identify concrete bugs and risks, and suggest corrected code."
     send_text(chat_id, "🧠 <b>File read successfully.</b> ZenoAI is analyzing it now…", parse_mode="HTML")
     draft = _make_rich_draft_streamer(chat_id, (message.get("chat") or {}).get("type"))
-    send_long_answer(chat_id, ask_ai(chat_id, task, extra_context=context, on_delta=draft), task)
+    send_long_answer(chat_id, ask_ai(session_id or chat_id, task, extra_context=context, on_delta=draft), task)
 
 
 def _admin_help(chat_id, owner):
@@ -750,6 +752,132 @@ def _admin_command(message, text, user_id):
         send_text(chat_id, "⛔ This command is owner-only or unavailable.")
 
 
+def _is_group_chat(chat):
+    return (chat or {}).get('type') in {'group', 'supergroup'}
+
+def _group_session_id(group_id, user_id):
+    import hashlib
+    raw = f'zeno-group:{int(group_id)}:{int(user_id)}'.encode('utf-8')
+    value = int.from_bytes(hashlib.sha256(raw).digest()[:8], 'big') & ((1 << 62) - 1)
+    return -(value or 1)
+
+def _bot_username():
+    global _BOT_USERNAME
+    if _BOT_USERNAME is None:
+        me = _api('getMe')
+        _BOT_USERNAME = str(me.get('username') or '').lstrip('@').lower()
+    return _BOT_USERNAME
+
+def _is_group_trigger(message):
+    text = str(message.get('text') or message.get('caption') or '')
+    username = _bot_username()
+    if username and re.search(r'(?i)(?<![A-Za-z0-9_])@' + re.escape(username) + r'\b', text):
+        return True
+    reply = message.get('reply_to_message') or {}
+    sender = reply.get('from') or {}
+    return bool(sender.get('is_bot') and username and str(sender.get('username') or '').lower() == username)
+
+def _strip_group_mention(text):
+    username = _bot_username()
+    if username:
+        text = re.sub(r'(?i)(?<![A-Za-z0-9_])@' + re.escape(username) + r'\b', '', str(text))
+    return text.strip(' \n\t,:')
+
+def _is_group_admin(chat_id, user_id):
+    if is_admin(user_id):
+        return True
+    try:
+        member = _api('getChatMember', {'chat_id': chat_id, 'user_id': int(user_id)})
+        return member.get('status') in {'administrator', 'creator'}
+    except Exception:
+        log.warning('Could not verify Telegram group administrator %s in %s', user_id, chat_id, exc_info=True)
+        return False
+
+def _group_help(chat_id):
+    username = _bot_username()
+    mention = '@' + username if username else 'the bot'
+    send_text(chat_id,
+        '🤖 <b>ZenoAI group assistant</b>\n━━━━━━━━━━━━━━━━━━\n'
+        + 'Mention ' + html.escape(mention) + ' or reply to one of my messages to ask a coding question.\n'
+        'You can also mention me in a message with a ZIP/source file caption.\n\n'
+        '/groupstatus — check whether AI replies are enabled\n'
+        '/groupmode on|off — group admins can enable or pause AI\n'
+        '/groupclear — clear your own conversation memory in this group\n'
+        'I stay quiet during normal group conversation.', parse_mode='HTML')
+
+def _handle_group_message(message):
+    chat = message.get('chat') or {}
+    chat_id = int(chat['id'])
+    user = message.get('from') or {}
+    user_id = int(user['id'])
+    register_group(chat, user_id)
+    text = str(message.get('text') or message.get('caption') or '').strip()
+    command = text.split(maxsplit=1)[0].split('@', 1)[0].lower() if text.startswith('/') else ''
+    arg = text.split(maxsplit=1)[1].strip() if len(text.split(maxsplit=1)) > 1 else ''
+    group = get_group(chat_id) or {'enabled': 1}
+    if command in {'/start', '/grouphelp', '/help'}:
+        _group_help(chat_id)
+        return
+    if command == '/groupstatus':
+        enabled = bool(group.get('enabled', 1))
+        send_text(chat_id, '🟢 Group AI is enabled.' if enabled else '⏸ Group AI is paused.')
+        return
+    if command == '/groupmode':
+        if not _is_group_admin(chat_id, user_id):
+            send_text(chat_id, '⛔ Only this Telegram group\'s administrators can change group AI settings.')
+            return
+        if arg.lower() not in {'on', 'off'}:
+            send_text(chat_id, 'Usage: /groupmode on or /groupmode off')
+            return
+        set_group_enabled(chat_id, arg.lower() == 'on', user_id)
+        send_text(chat_id, '✅ ZenoAI group replies are now ' + ('enabled.' if arg.lower() == 'on' else 'paused.'))
+        return
+    if command == '/groupclear':
+        clear_history(_group_session_id(chat_id, user_id))
+        send_text(chat_id, '🧹 Your ZenoAI conversation memory in this group has been cleared.')
+        return
+    if command:
+        if command in {'/provider', '/model', '/admin', '/stats', '/ban', '/unban', '/broadcast', '/addadmin', '/removeadmin'}:
+            send_text(chat_id, '🔐 Provider and owner controls are available in the bot\'s private chat. Use /grouphelp for group commands.')
+        return
+    if not bool(group.get('enabled', 1)) or not _is_group_trigger(message):
+        return
+    prompt = _strip_group_mention(text)
+    if not prompt and not message.get('document'):
+        send_text(chat_id, 'Tell me what you need help with after mentioning me, or reply to one of my messages.')
+        return
+    if get_setting('maintenance', 'off') == 'on' and not is_admin(user_id):
+        send_text(chat_id, '🛠 ZenoAI is temporarily under maintenance.')
+        return
+    if not is_admin(user_id) and not _membership_gate(chat_id, user_id):
+        return
+    document = message.get('document')
+    try:
+        if document:
+            _analyze_upload({**message, 'chat': chat}, document, _group_session_id(chat_id, user_id))
+            return
+        session_id = _group_session_id(chat_id, user_id)
+        answer = ask_ai(session_id, prompt, on_delta=None)
+        send_long_answer(chat_id, answer, prompt)
+    except AIProviderError as exc:
+        send_text(chat_id, exc.telegram_message(), parse_mode='HTML')
+    except Exception:
+        log.exception('Group AI response failed')
+        send_text(chat_id, '⚠️ I could not process that group request. Please try again.')
+
+def _handle_my_chat_member(update):
+    chat = update.get('chat') or {}
+    if not _is_group_chat(chat):
+        return
+    new_member = update.get('new_chat_member') or {}
+    status = new_member.get('status')
+    register_group(chat, (update.get('from') or {}).get('id'))
+    if status in {'member', 'administrator'}:
+        set_group_enabled(chat['id'], True, (update.get('from') or {}).get('id') or config.owner_id)
+        send_text(chat['id'], '👋 <b>ZenoAI is ready to help this group.</b>\nMention me or reply to one of my messages for coding help. Use /grouphelp to see commands. I stay quiet otherwise.', parse_mode='HTML')
+    elif status in {'left', 'kicked'}:
+        set_group_enabled(chat['id'], False, (update.get('from') or {}).get('id') or config.owner_id)
+
 def _handle_message(message):
     chat = message.get("chat") or {}
     chat_id = chat.get("id")
@@ -759,7 +887,10 @@ def _handle_message(message):
         return
     register_user(user)
     if is_banned(user_id):
-        send_text(chat_id, "⛔ Your access to this bot is currently restricted.")
+        send_text(chat_id, '⛔ Your access to this bot is currently restricted.')
+        return
+    if _is_group_chat(chat):
+        _handle_group_message(message)
         return
     text = (message.get("text") or message.get("caption") or "").strip()
     if text.startswith("/start"):

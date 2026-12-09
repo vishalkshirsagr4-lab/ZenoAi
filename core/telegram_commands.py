@@ -24,6 +24,12 @@ ADMIN_COMMANDS = USER_COMMANDS + [
     {"command": "unban", "description": "Unban a user: /unban USER_ID"},
     {"command": "broadcast", "description": "Send an announcement to subscribers"},
 ]
+GROUP_COMMANDS = [
+    {"command": "grouphelp", "description": "How to use ZenoAI in this group"},
+    {"command": "groupstatus", "description": "View this group AI status"},
+    {"command": "groupmode", "description": "Group admins: enable or pause AI"},
+    {"command": "groupclear", "description": "Clear your own group conversation memory"},
+]
 OWNER_COMMANDS = ADMIN_COMMANDS + [
     {"command": "addadmin", "description": "Add an admin: /addadmin USER_ID"},
     {"command": "removeadmin", "description": "Remove an admin: /removeadmin USER_ID"},
@@ -57,6 +63,7 @@ def _set_commands(commands, scope):
 def register_command_menus():
     """Set normal user suggestions globally and elevated menus per admin."""
     _set_commands(USER_COMMANDS, {"type": "all_private_chats"})
+    _set_commands(GROUP_COMMANDS, {"type": "all_group_chats"})
     admin_ids = {int(row["user_id"]) for row in list_admins()}
     if config.owner_id:
         admin_ids.add(int(config.owner_id))

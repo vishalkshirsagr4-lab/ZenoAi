@@ -63,6 +63,12 @@ def boot():
         membership_columns = {row["name"] for row in conn.execute("PRAGMA table_info(memberships)").fetchall()}
         if "expired_at" not in membership_columns:
             conn.execute("ALTER TABLE memberships ADD COLUMN expired_at TEXT")
+        conn.execute("""CREATE TABLE IF NOT EXISTS groups (
+            group_id INTEGER PRIMARY KEY, title TEXT, chat_type TEXT NOT NULL DEFAULT "supergroup",
+            added_by INTEGER, enabled INTEGER NOT NULL DEFAULT 1,
+            added_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            last_seen DATETIME DEFAULT CURRENT_TIMESTAMP
+        )""")
         conn.execute("""CREATE TABLE IF NOT EXISTS daily_usage (
             user_id INTEGER NOT NULL, usage_day TEXT NOT NULL, request_count INTEGER NOT NULL DEFAULT 0,
             PRIMARY KEY(user_id, usage_day)
@@ -256,3 +262,33 @@ def membership_stats():
         expired = conn.execute("SELECT COUNT(*) n FROM memberships WHERE expired_at IS NOT NULL").fetchone()["n"]
         free = total - trial - granted - expired
     return {"total": total, "trial": trial, "granted": granted, "expired": expired, "free": free}
+
+
+def register_group(chat, added_by=None):
+    group_id = int(chat.get('id') or 0)
+    if not group_id:
+        return
+    with _connect() as conn:
+        conn.execute('''INSERT INTO groups(group_id, title, chat_type, added_by, last_seen)
+            VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)
+            ON CONFLICT(group_id) DO UPDATE SET title=excluded.title,
+            chat_type=excluded.chat_type, last_seen=CURRENT_TIMESTAMP''',
+            (group_id, chat.get('title') or 'Telegram group', chat.get('type') or 'supergroup',
+             int(added_by) if added_by else None))
+
+def get_group(group_id):
+    with _connect() as conn:
+        row = conn.execute('SELECT * FROM groups WHERE group_id=?', (int(group_id),)).fetchone()
+    return dict(row) if row else None
+
+def set_group_enabled(group_id, enabled, actor_id):
+    with _connect() as conn:
+        conn.execute('UPDATE groups SET enabled=? WHERE group_id=?',
+                     (int(bool(enabled)), int(group_id)))
+    audit(actor_id, 'group_enabled' if enabled else 'group_disabled', group_id)
+
+def list_groups():
+    with _connect() as conn:
+        return [dict(row) for row in conn.execute(
+            'SELECT * FROM groups ORDER BY last_seen DESC'
+        ).fetchall()]

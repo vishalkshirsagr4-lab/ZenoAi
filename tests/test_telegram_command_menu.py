@@ -10,11 +10,12 @@ class TelegramCommandMenuTests(unittest.TestCase):
         with patch.object(telegram_commands, "config", SimpleNamespace(owner_id=111, bot_token="test")):
             count = telegram_commands.register_command_menus()
         self.assertEqual(count, 2)
-        self.assertEqual(set_commands.call_count, 3)
+        self.assertEqual(set_commands.call_count, 4)
         user_commands, user_scope = set_commands.call_args_list[0].args
         self.assertEqual(user_scope, {"type": "all_private_chats"})
         self.assertIn("start", [item["command"] for item in user_commands])
-        scoped = {call.args[1]["user_id"]: call.args[0] for call in set_commands.call_args_list[1:]}
+        self.assertEqual(set_commands.call_args_list[1].args[1], {"type": "all_group_chats"})
+        scoped = {call.args[1]["user_id"]: call.args[0] for call in set_commands.call_args_list[2:]}
         self.assertIn("stats", [item["command"] for item in scoped[222]])
         self.assertIn("provider", [item["command"] for item in scoped[111]])
         self.assertNotIn("provider", [item["command"] for item in scoped[222]])
