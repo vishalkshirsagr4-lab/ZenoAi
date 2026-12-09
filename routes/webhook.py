@@ -45,6 +45,35 @@ def send_text(chat_id, text, reply_markup=None, parse_mode=None):
         payload["parse_mode"] = parse_mode
     return _api("sendMessage", payload)
 
+
+def _replace_callback_message(callback, text, reply_markup=None, parse_mode=None):
+    """Replace the tapped menu screen instead of stacking a new message."""
+    message = callback.get("message") or {}
+    chat_id = (message.get("chat") or {}).get("id")
+    message_id = message.get("message_id")
+    if not chat_id or not message_id:
+        return send_text(chat_id, text, reply_markup, parse_mode)
+    payload = {
+        "chat_id": chat_id, "message_id": message_id,
+        "text": str(text)[:4096], "disable_web_page_preview": True,
+    }
+    if reply_markup:
+        payload["reply_markup"] = json.dumps(reply_markup, ensure_ascii=False)
+    if parse_mode:
+        payload["parse_mode"] = parse_mode
+    try:
+        return _api("editMessageText", payload)
+    except Exception as exc:
+        if "message is not modified" in str(exc).lower():
+            return message_id
+        log.debug("Menu edit failed; replacing old message", exc_info=True)
+        try:
+            _api("deleteMessage", {"chat_id": chat_id, "message_id": message_id})
+        except Exception:
+            log.debug("Could not delete previous menu", exc_info=True)
+        return send_text(chat_id, text, reply_markup, parse_mode)
+
+
 def _provider_picker_keyboard():
     active = get_current_provider()
     labels = {"apinex": "🟣 APInex", "xai": "🚀 xAI / Grok", "groq": "🟢 Groq / Piko"}
@@ -95,10 +124,14 @@ def _fetch_apinex_free_models():
     return models
 
 
-def _send_apinex_model_picker(chat_id, page=0):
+def _send_apinex_model_picker(chat_id, page=0, callback=None):
     models = _fetch_apinex_free_models()
     if not models:
-        send_text(chat_id, "⚠️ APInex did not return any free/ chat models for this API key.")
+        message = "⚠️ APInex did not return any free/ chat models for this API key."
+        if callback:
+            _replace_callback_message(callback, message, home_keyboard())
+        else:
+            send_text(chat_id, message, home_keyboard())
         return
     page_size = 8
     page_count = (len(models) + page_size - 1) // page_size
@@ -130,17 +163,18 @@ def _send_apinex_model_picker(chat_id, page=0):
         if active_provider != "apinex"
         else "Tap a model below to activate it."
     )
-    send_text(
-        chat_id,
+    screen_text = (
         "🧠 <b>APInex free model library</b>\n"
         "━━━━━━━━━━━━━━━━━━\n"
         f"📚 Available free models: <b>{len(models)}</b>\n"
         f"📄 Page: <b>{page + 1}/{page_count}</b>\n\n"
         + note
-        + "\n\n<code>free/...</code> models are loaded live from your APInex account.",
-        {"inline_keyboard": rows},
-        "HTML",
+        + "\n\n<code>free/...</code> models are loaded live from your APInex account."
     )
+    if callback:
+        _replace_callback_message(callback, screen_text, {"inline_keyboard": rows}, "HTML")
+    else:
+        send_text(chat_id, screen_text, {"inline_keyboard": rows}, "HTML")
 
 
 CODE_LANGUAGES = {
@@ -413,7 +447,7 @@ def _force_join_entries():
         return []
 
 
-def _force_join_prompt(chat_id, user_id):
+def _force_join_prompt(chat_id, user_id, callback=None):
     entries = _force_join_entries()
     missing = []
     for entry in entries:
@@ -429,7 +463,11 @@ def _force_join_prompt(chat_id, user_id):
         return True
     rows = [[{"text": "📢 Join " + x.get("title", x["chat_id"]), "url": x["url"]}] for x in missing]
     rows.append([{"text": "🔄 I've joined — Verify", "callback_data": "verify_join"}])
-    send_text(chat_id, "🔒 <b>Join the required channels/groups to use ZenoAI.</b>", {"inline_keyboard": rows}, "HTML")
+    message = "🔒 <b>Join the required channels/groups to use ZenoAI.</b>"
+    if callback:
+        _replace_callback_message(callback, message, {"inline_keyboard": rows}, "HTML")
+    else:
+        send_text(chat_id, message, {"inline_keyboard": rows}, "HTML")
     return False
 
 
@@ -479,7 +517,7 @@ def _welcome(message):
     send_text(message["chat"]["id"], text, keyboard, "HTML")
 
 
-def _help(chat_id):
+def _help(chat_id, callback=None):
     text = (
         "📚 <b>ZenoAI Help</b>\n━━━━━━━━━━━━━━━━━━\n"
         "💬 Chat: send a question or coding task.\n💻 Generate: describe your app and requirements.\n"
@@ -489,7 +527,10 @@ def _help(chat_id):
         "/subscribe — receive bot announcements\n/unsubscribe — stop announcements\n"
         "Uploaded code is inspected as text and never executed."
     )
-    send_text(chat_id, text, home_keyboard(), "HTML")
+    if callback:
+        _replace_callback_message(callback, text, home_keyboard(), "HTML")
+    else:
+        send_text(chat_id, text, home_keyboard(), "HTML")
 
 
 def _download_telegram_file(file_id):
@@ -534,7 +575,7 @@ def _analyze_upload(message, document, session_id=None):
     send_long_answer(chat_id, ask_ai(session_id or chat_id, task, extra_context=context, on_delta=draft), task)
 
 
-def _admin_help(chat_id, owner):
+def _admin_help(chat_id, owner, callback=None):
     lines = [
         "🛡 <b>Admin commands</b>",
         "/stats — bot statistics",
@@ -557,7 +598,11 @@ def _admin_help(chat_id, owner):
             "/audit — recent administrative actions",
         ]
     lines += ["", "Use the dashboard buttons for quick status and control panels."]
-    send_text(chat_id, "\n".join(lines), admin_keyboard(owner), "HTML")
+    text = "\n".join(lines)
+    if callback:
+        _replace_callback_message(callback, text, admin_keyboard(owner), "HTML")
+    else:
+        send_text(chat_id, text, admin_keyboard(owner), "HTML")
 
 
 def _admin_command(message, text, user_id):
@@ -974,10 +1019,15 @@ def _handle_callback(callback):
             return
         register_user(callback.get("from") or {})
         if is_banned(user_id):
-            send_text(chat_id, "⛔ Your access is restricted.")
+            render( "⛔ Your access is restricted.")
             return
         owner = user_id == config.owner_id
         admin = is_admin(user_id)
+
+        def render(text, reply_markup=None, parse_mode=None):
+            if reply_markup is None:
+                reply_markup = admin_keyboard(owner) if admin else home_keyboard()
+            return _replace_callback_message(callback, text, reply_markup, parse_mode)
         if data.startswith(("adm_", "own_")) and not admin:
             send_text(chat_id, "⛔ Administrative access required.")
             return
@@ -985,17 +1035,17 @@ def _handle_callback(callback):
             send_text(chat_id, "⛔ Owner-only control.")
             return
         if data == "admin_panel":
-            _admin_help(chat_id, owner)
+            _admin_help(chat_id, owner, callback=callback)
         elif data == "home":
             send_text(chat_id, f"✨ <b>{html.escape(config.bot_name)}</b>\nChoose what you'd like to do.", home_keyboard(), "HTML")
         elif data == "help":
-            _help(chat_id)
+            _help(chat_id, callback=callback)
         elif data == "about":
             send_text(chat_id, f"✨ <b>{html.escape(config.bot_name)}</b>\nAI coding assistant powered by APInex.", home_keyboard(), "HTML")
         elif data == "membership":
             send_text(chat_id, _membership_text(user_id), home_keyboard(), "HTML")
         elif data == "verify_join":
-            if _force_join_prompt(chat_id, user_id):
+            if _force_join_prompt(chat_id, user_id, callback=callback):
                 send_text(chat_id, "Membership verified. You can now use ZenoAI.", home_keyboard())
         elif data == "settings":
             provider = get_current_provider()
@@ -1048,13 +1098,13 @@ def _handle_callback(callback):
             )
         elif data == "own_models":
             try:
-                _send_apinex_model_picker(chat_id)
+                _send_apinex_model_picker(chat_id, callback=callback)
             except Exception as exc:
                 log.warning("Could not load APInex model catalog: %s", exc)
                 send_text(chat_id, "⚠️ Could not load APInex models. Check APINEX_API_KEY and retry.", parse_mode="HTML")
         elif data.startswith("own_model_page_"):
             try:
-                _send_apinex_model_picker(chat_id, int(data.rsplit("_", 1)[1]))
+                _send_apinex_model_picker(chat_id, int(data.rsplit("_", 1)[1]), callback=callback)
             except Exception:
                 log.exception("APInex model page could not be loaded")
                 send_text(chat_id, "⚠️ Could not refresh APInex models. Please try /model again.")
