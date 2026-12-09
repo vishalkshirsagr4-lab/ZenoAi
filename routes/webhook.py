@@ -833,9 +833,6 @@ def _handle_group_message(message):
         send_text(chat_id, '✅ ZenoAI group replies are now ' + ('enabled.' if arg.lower() == 'on' else 'paused.'))
         return
     if command == '/groupclear':
-        if not _is_group_admin(chat_id, user_id):
-            send_text(chat_id, '⛔ Only this Telegram group\'s administrators can clear group sessions.')
-            return
         clear_history(_group_session_id(chat_id, user_id))
         send_text(chat_id, '🧹 Your ZenoAI conversation memory in this group has been cleared.')
         return
