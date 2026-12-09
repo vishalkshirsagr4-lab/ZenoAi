@@ -240,8 +240,72 @@ def _completion_token_args(provider, limit):
     key = "max_completion_tokens" if provider == "groq" else "max_tokens"
     value = max(1, int(limit))
     if provider == "groq":
-        value = min(value, 2048)
+        # Keep a useful code-generation budget without exhausting the user's
+        # on-demand TPM allowance. A second, smaller request continues only
+        # when Groq explicitly reports finish_reason="length".
+        value = min(value, 4096)
     return {key: value}
+
+
+def _groq_continuation_messages(messages, partial_answer):
+    """Build a compact continuation request after Groq hits its output cap."""
+    system = next((m.get("content", "") for m in messages if m.get("role") == "system"), "")
+    original_user = next((m.get("content", "") for m in reversed(messages) if m.get("role") == "user"), "")
+    tail = str(partial_answer or "")[-4500:]
+    return [
+        {"role": "system", "content": _truncate_with_marker(system, 5000)},
+        {"role": "user", "content": _truncate_with_marker(original_user, 4500)},
+        {"role": "assistant", "content": tail},
+        {
+            "role": "user",
+            "content": (
+                "Continue your previous answer exactly from its final character. "
+                "Do not repeat any earlier text or code. Finish every function, file, "
+                "and code fence that is still open. Keep the same format and filenames."
+            ),
+        },
+    ]
+
+
+def _request_completion(provider, request_args, on_delta=None):
+    """Return (text, finish_reason), supporting both streaming and normal calls."""
+    if on_delta:
+        pieces = []
+        finish_reason = None
+        try:
+            stream = _get_client(provider).chat.completions.create(**request_args, stream=True)
+            for event in stream:
+                if not event.choices:
+                    continue
+                choice = event.choices[0]
+                if getattr(choice, "finish_reason", None):
+                    finish_reason = choice.finish_reason
+                delta = choice.delta.content
+                if isinstance(delta, str) and delta:
+                    pieces.append(delta)
+                    try:
+                        on_delta(delta)
+                    except Exception:
+                        log.debug("Streaming preview callback failed", exc_info=True)
+            return "".join(pieces), finish_reason
+        except Exception as stream_exc:
+            if pieces:
+                raise _provider_error(
+                    stream_exc, request_args["model"], "stream interrupted after partial output", provider
+                ) from stream_exc
+            log.warning(
+                "%s stream failed before first token; retrying non-streaming. model=%s error=%s",
+                provider, request_args["model"], _safe_error_detail(stream_exc)
+            )
+
+    try:
+        response = _get_client(provider).chat.completions.create(**request_args)
+        choice = response.choices[0]
+        return _content_to_text(choice.message.content), getattr(choice, "finish_reason", None)
+    except Exception as exc:
+        raise _provider_error(
+            exc, request_args["model"], "completion request", provider
+        ) from exc
 
 
 def test_ai():
@@ -279,37 +343,34 @@ def ask_ai(chat_id, user_text, extra_context=None, on_delta=None):
     }
     if provider == "groq":
         request_args.update({"reasoning_effort": "low"})
-    if on_delta:
-        pieces = []
-        try:
-            stream = _get_client(provider).chat.completions.create(**request_args, stream=True)
-            for event in stream:
-                if not event.choices:
-                    continue
-                delta = event.choices[0].delta.content
-                if isinstance(delta, str) and delta:
-                    pieces.append(delta)
-                    try:
-                        on_delta(delta)
-                    except Exception:
-                        log.debug("Streaming preview callback failed", exc_info=True)
-            answer = "".join(pieces)
-        except Exception as stream_exc:
-            if pieces:
-                raise _provider_error(stream_exc, model, "stream interrupted after partial output", provider) from stream_exc
-            log.warning("%s stream failed before first token; retrying non-streaming. model=%s error=%s",
-                        provider, model, _safe_error_detail(stream_exc))
-            try:
-                response = _get_client(provider).chat.completions.create(**request_args)
-                answer = response.choices[0].message.content
-            except Exception as retry_exc:
-                raise _provider_error(retry_exc, model, "non-streaming retry", provider) from retry_exc
-    else:
-        try:
-            response = _get_client(provider).chat.completions.create(**request_args)
-            answer = response.choices[0].message.content
-        except Exception as exc:
-            raise _provider_error(exc, model, "completion request", provider) from exc
+
+    answer, finish_reason = _request_completion(provider, request_args, on_delta)
+
+    # GPT-OSS 20B was previously hard-capped at 2,048 completion tokens,
+    # which frequently cut generated applications in the middle. Allow a
+    # larger first response and one bounded continuation when Groq confirms
+    # that the token limit (rather than a natural stop) ended the response.
+    if provider == "groq" and finish_reason == "length":
+        continuation_args = dict(request_args)
+        continuation_args["messages"] = _groq_continuation_messages(messages, answer)
+        continuation_args.update(_completion_token_args(provider, 3072))
+        continuation, continuation_reason = _request_completion(
+            provider, continuation_args, on_delta
+        )
+        answer += continuation
+        finish_reason = continuation_reason
+        if finish_reason == "length":
+            raise AIProviderError(
+                provider,
+                model,
+                "completion limit",
+                detail=(
+                    "Groq reached its output limit even after automatic continuation. "
+                    "Ask for the project in smaller parts (for example, one file at a time). "
+                    "The incomplete response was not saved as a completed answer."
+                ),
+            )
+
     answer = _content_to_text(answer).strip()
     if not answer:
         raise AIProviderError(provider, model, "response validation", detail="The provider returned an empty response.")
