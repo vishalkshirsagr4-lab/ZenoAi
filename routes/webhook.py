@@ -446,7 +446,7 @@ def _admin_help(chat_id, owner):
         lines += [
             "", "👑 <b>Owner-only commands</b>",
             "/addadmin USER_ID and /removeadmin USER_ID",
-            "/provider apinex|xai — switch the active AI API",
+            "/provider apinex|xai|groq — switch the active AI API",
             "/model MODEL_ID — change the active provider model",
             "/testai — test the active provider, model and behavior prompt",
             "/tokens NUMBER — set maximum response tokens (provider limits apply)",
@@ -526,11 +526,11 @@ def _admin_command(message, text, user_id):
             send_text(chat_id, "⚠️ AI provider test failed before a response. Check Render logs.")
     elif command == "/provider" and owner:
         provider = arg.lower()
-        if provider not in {"apinex", "xai"}:
-            send_text(chat_id, "Usage: /provider apinex OR /provider xai")
+        if provider not in {"apinex", "xai", "groq"}:
+            send_text(chat_id, "Usage: /provider apinex OR /provider xai OR /provider groq")
             return
         if not is_provider_configured(provider):
-            required = "APINEX_API_KEY" if provider == "apinex" else "XAI_API_KEY"
+            required = {"apinex": "APINEX_API_KEY", "xai": "XAI_API_KEY", "groq": "GROQ_API_KEY"}[provider]
             send_text(chat_id, f"⚠️ {provider} is not configured. Add {required} in Render environment variables, then restart the service.")
             return
         set_setting("provider", provider, user_id)
@@ -783,12 +783,13 @@ def _handle_callback(callback):
             rows = [[
                 {"text": "APInex" + (" ✓" if provider == "apinex" else ""), "callback_data": "own_provider_apinex", "style": "primary"},
                 {"text": "Grok / xAI" + (" ✓" if provider == "xai" else ""), "callback_data": "own_provider_xai", "style": "success"},
+                {"text": "Groq / Piko" + (" ✓" if provider == "groq" else ""), "callback_data": "own_provider_groq", "style": "success"},
             ]]
-            send_text(chat_id, f"🧠 <b>AI provider settings</b>\nActive API: <b>{html.escape(provider)}</b>\nModel: <code>{html.escape(model)}</code>\n\nSwitch API with the buttons or /provider apinex|xai.\nChange model with /model MODEL_ID.\nUpdate behavior with /prompt TEXT.", {"inline_keyboard": rows}, "HTML")
-        elif data in {"own_provider_apinex", "own_provider_xai"}:
-            provider = "apinex" if data.endswith("apinex") else "xai"
+            send_text(chat_id, f"🧠 <b>AI provider settings</b>\nActive API: <b>{html.escape(provider)}</b>\nModel: <code>{html.escape(model)}</code>\n\nSwitch API with the buttons or /provider apinex|xai|groq.\nChange model with /model MODEL_ID.\nUpdate behavior with /prompt TEXT.", {"inline_keyboard": rows}, "HTML")
+        elif data in {"own_provider_apinex", "own_provider_xai", "own_provider_groq"}:
+            provider = "apinex" if data.endswith("apinex") else "xai" if data.endswith("xai") else "groq"
             if not is_provider_configured(provider):
-                required = "APINEX_API_KEY" if provider == "apinex" else "XAI_API_KEY"
+                required = {"apinex": "APINEX_API_KEY", "xai": "XAI_API_KEY", "groq": "GROQ_API_KEY"}[provider]
                 send_text(chat_id, f"⚠️ {provider} is not configured. Add {required} in Render environment variables.")
             else:
                 set_setting("provider", provider, user_id)
