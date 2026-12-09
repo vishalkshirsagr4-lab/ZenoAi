@@ -38,7 +38,7 @@ class AIProviderError(RuntimeError):
 
 def _safe_error_detail(value):
     text = str(value or "Unknown provider error")
-    for secret in (config.apinex_api_key, config.xai_api_key):
+    for secret in (config.apinex_api_key, config.xai_api_key, config.groq_api_key):
         if secret:
             text = text.replace(secret, "[redacted]")
     text = re.sub(r"(?i)Bearer\s+\S+", "Bearer [redacted]", text)
@@ -49,7 +49,7 @@ def _safe_error_detail(value):
 
 def get_current_provider():
     provider = str(get_setting("provider", config.default_ai_provider) or config.default_ai_provider).strip().lower()
-    return provider if provider in {"apinex", "xai"} else config.default_ai_provider
+    return provider if provider in {"apinex", "xai", "groq"} else config.default_ai_provider
 
 
 def is_provider_configured(provider):
@@ -57,12 +57,14 @@ def is_provider_configured(provider):
         return bool(config.apinex_api_key)
     if provider == "xai":
         return bool(config.xai_api_key)
+    if provider == "groq":
+        return bool(config.groq_api_key)
     return False
 
 
 def get_model_for_provider(provider=None):
     provider = provider or get_current_provider()
-    default = config.xai_model if provider == "xai" else config.apinex_model
+    default = config.xai_model if provider == "xai" else config.groq_model if provider == "groq" else config.apinex_model
     legacy = get_setting("model", config.apinex_model) if provider == "apinex" else default
     return get_setting(f"model:{provider}", legacy)
 
@@ -72,7 +74,9 @@ def _provider_config(provider):
         return config.apinex_api_key, config.apinex_base_url
     if provider == "xai":
         return config.xai_api_key, config.xai_base_url
-    raise ValueError("Unsupported AI provider. Choose apinex or xai.")
+    if provider == "groq":
+        return config.groq_api_key, config.groq_base_url
+    raise ValueError("Unsupported AI provider. Choose apinex, xai or groq.")
 
 
 def _get_client(provider=None):
@@ -154,6 +158,12 @@ def _content_to_text(content):
     return str(content or "")
 
 
+def _completion_token_args(provider, limit):
+    # Groq GPT-OSS follows the same max_completion_tokens request style as Piko.
+    key = "max_completion_tokens" if provider == "groq" else "max_tokens"
+    return {key: int(limit)}
+
+
 def test_ai():
     provider = get_current_provider()
     model = get_model_for_provider(provider)
@@ -162,7 +172,9 @@ def test_ai():
         {"role": "user", "content": "Reply with exactly: ZenoAI connection test successful."},
     ]
     try:
-        response = _get_client(provider).chat.completions.create(model=model, messages=messages, max_tokens=64)
+        response = _get_client(provider).chat.completions.create(
+            model=model, messages=messages, **_completion_token_args(provider, 64)
+        )
         answer = _content_to_text(response.choices[0].message.content)
         if not answer.strip():
             raise RuntimeError("Provider returned an empty response.")
@@ -180,9 +192,11 @@ def ask_ai(chat_id, user_text, extra_context=None, on_delta=None):
     request_args = {
         "model": model,
         "messages": messages,
-        "max_tokens": int(get_setting("max_tokens", config.ai_max_tokens)),
-        "temperature": 0.3,
+        **_completion_token_args(provider, get_setting("max_tokens", config.ai_max_tokens)),
+        "temperature": 0.7 if provider == "groq" else 0.3,
     }
+    if provider == "groq":
+        request_args.update({"reasoning_effort": "low", "include_reasoning": False})
     if on_delta:
         pieces = []
         try:
