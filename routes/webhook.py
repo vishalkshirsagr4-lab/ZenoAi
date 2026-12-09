@@ -7,7 +7,7 @@ import time
 import zipfile
 import requests
 from config import config
-from core.ai import ask_ai
+from core.ai import AIProviderError, ask_ai, test_ai
 from core.project_reader import read_zip_bytes, read_tar_bytes, read_single_source
 from core.storage import (
     clear_history, register_user, is_banned, is_admin, add_admin, remove_admin,
@@ -447,6 +447,7 @@ def _admin_help(chat_id, owner):
             "", "👑 <b>Owner-only commands</b>",
             "/addadmin USER_ID and /removeadmin USER_ID",
             "/model MODEL_ID — change APInex model",
+            "/testai — test the saved model and behavior prompt",
             "/tokens NUMBER — set maximum response tokens (provider limits apply)",
             "/prompt TEXT — replace AI system instructions",
             "/maintenance on|off",
@@ -511,6 +512,22 @@ def _admin_command(message, text, user_id):
             return
         remove_admin(user_id, int(arg))
         send_text(chat_id, f"✅ Admin access removed from {arg}.")
+    elif command == "/testai" and owner:
+        send_text(chat_id, "🧪 Testing APInex with the currently saved model and behavior prompt…")
+        try:
+            model, answer = test_ai()
+            send_text(
+                chat_id,
+                "✅ <b>APInex test successful</b>\n"
+                f"Model: <code>{html.escape(model)}</code>\n"
+                f"Response: {html.escape(answer[:500])}",
+                parse_mode="HTML",
+            )
+        except AIProviderError as exc:
+            send_text(chat_id, exc.telegram_message(), parse_mode="HTML")
+        except Exception:
+            log.exception("Owner APInex test failed")
+            send_text(chat_id, "⚠️ APInex test failed before a provider response. Check Render logs.")
     elif command == "/model" and owner:
         if not arg or len(arg) > 120 or any(ch.isspace() for ch in arg):
             send_text(chat_id, "Usage: /model provider-model-id")
@@ -637,7 +654,7 @@ def _handle_message(message):
     command = text.split(maxsplit=1)[0].split("@", 1)[0].lower() if text else ""
     if command in {
         "/admin", "/stats", "/ban", "/unban", "/broadcast", "/addadmin",
-        "/removeadmin", "/model", "/tokens", "/prompt", "/maintenance", "/audit",
+        "/removeadmin", "/model", "/tokens", "/prompt", "/maintenance", "/audit", "/testai",
         "/grant", "/revoke", "/forceadd", "/forceremove", "/forcelist", "/limits"
     }:
         if not is_admin(user_id):
@@ -669,9 +686,13 @@ def _handle_message(message):
         draft = _make_rich_draft_streamer(chat_id, chat.get("type"))
         answer = ask_ai(chat_id, text, on_delta=draft)
         send_long_answer(chat_id, answer, text)
+    except AIProviderError as exc:
+        log.warning("AI request failed: model=%s phase=%s status=%s request_id=%s detail=%s",
+                    exc.model, exc.phase, exc.status_code, exc.request_id, exc.detail)
+        send_text(chat_id, exc.telegram_message(), parse_mode="HTML")
     except Exception:
-        log.exception("AI response failed")
-        send_text(chat_id, "⚠️ I couldn't complete that request. Check the APInex key, model ID and account limits.")
+        log.exception("AI response failed before a classified provider error")
+        send_text(chat_id, "⚠️ ZenoAI encountered an internal error. The owner can run /testai and check Render logs.")
 
 
 def _handle_callback(callback):
