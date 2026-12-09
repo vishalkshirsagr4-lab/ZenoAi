@@ -17,6 +17,9 @@ class Config:
     xai_api_key: str = os.getenv("XAI_API_KEY", "").strip()
     xai_base_url: str = os.getenv("XAI_BASE_URL", "https://api.x.ai/v1").strip().rstrip("/")
     xai_model: str = os.getenv("XAI_MODEL", "grok-4.6").strip()
+    groq_api_key: str = os.getenv("GROQ_API_KEY", "").strip()
+    groq_base_url: str = os.getenv("GROQ_BASE_URL", "https://api.groq.com/openai/v1").strip().rstrip("/")
+    groq_model: str = os.getenv("GROQ_MODEL", "openai/gpt-oss-20b").strip()
     default_ai_provider: str = os.getenv("DEFAULT_AI_PROVIDER", "apinex").strip().lower()
     bot_name: str = os.getenv("BOT_NAME", "ZenoAI").strip() or "ZenoAI"
     database_path: str = os.getenv("DATABASE_PATH", "data/zenoai.db")
@@ -37,10 +40,10 @@ def validate_config():
     missing = []
     if not config.bot_token:
         missing.append("TELEGRAM_BOT_TOKEN")
-    if not config.apinex_api_key and not config.xai_api_key:
-        missing.append("APINEX_API_KEY or XAI_API_KEY (configure at least one AI provider)")
-    if config.default_ai_provider not in {"apinex", "xai"}:
-        raise RuntimeError("DEFAULT_AI_PROVIDER must be apinex or xai.")
+    if not config.apinex_api_key and not config.xai_api_key and not config.groq_api_key:
+        missing.append("APINEX_API_KEY, XAI_API_KEY or GROQ_API_KEY (configure at least one AI provider)")
+    if config.default_ai_provider not in {"apinex", "xai", "groq"}:
+        raise RuntimeError("DEFAULT_AI_PROVIDER must be apinex, xai or groq.")
     if not config.owner_id:
         missing.append("OWNER_ID")
     if missing:

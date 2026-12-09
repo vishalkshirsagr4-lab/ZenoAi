@@ -25,8 +25,11 @@ Create the service from this repository or use the Blueprint:
 Add these environment variables in Render:
 - `TELEGRAM_BOT_TOKEN` — token from BotFather.
 - `OWNER_ID` — your numeric Telegram user ID; required for the owner account and owner-only controls.
-- `APINEX_API_KEY` — your APInex API key.
-- `APINEX_MODEL` — optional; default is `deepseek-v4-flash`.
+- `APINEX_API_KEY` — your APInex API key (optional if another provider is configured).
+- `APINEX_MODEL` — optional APInex model ID.
+- `XAI_API_KEY` — optional xAI API key.
+- `GROQ_API_KEY` — optional Groq API key. ZenoAI uses the same Groq-compatible endpoint and default chat model as Piko: `https://api.groq.com/openai/v1` and `openai/gpt-oss-20b`.
+- `GROQ_BASE_URL` / `GROQ_MODEL` — optional overrides for Groq.
 - `BOT_NAME` — optional; default is `ZenoAI`.
 - `MAX_UPLOAD_MB` — optional; default is `15`.
 - `DATABASE_PATH` — optional; default is `data/zenoai.db`.
@@ -50,7 +53,7 @@ Never commit your Telegram token or APInex API key.
 ## Owner and admin controls
 
 Open the bot and use `/admin`:
-- Owner: `/addadmin USER_ID`, `/removeadmin USER_ID`, `/model MODEL_ID`, `/prompt YOUR_INSTRUCTIONS`, `/maintenance on|off`, `/audit`.
+- Owner: `/addadmin USER_ID`, `/removeadmin USER_ID`, `/provider apinex|xai|groq`, `/model MODEL_ID`, `/prompt YOUR_INSTRUCTIONS`, `/maintenance on|off`, `/audit`.
 - Admins: `/stats`, `/ban USER_ID`, `/unban USER_ID`, `/broadcast MESSAGE`.
 - Announcements are delivered only to users who explicitly use `/subscribe`; users can opt out with `/unsubscribe`.
 - Admin actions are recorded in the audit log. The owner cannot be banned or demoted.
