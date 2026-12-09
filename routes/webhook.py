@@ -518,7 +518,7 @@ def _admin_command(message, text, user_id):
         send_text(chat_id, f"🧪 Testing {html.escape(provider)} with the active model and behavior prompt…")
         try:
             provider, model, answer = test_ai()
-            send_text(chat_id, f"✅ <b>{html.escape(provider)} test successful</b>\\nModel: <code>{html.escape(model)}</code>\\nResponse: {html.escape(answer[:500])}", parse_mode="HTML")
+            send_text(chat_id, f"✅ <b>{html.escape(provider)} test successful</b>\nModel: <code>{html.escape(model)}</code>\nResponse: {html.escape(answer[:500])}", parse_mode="HTML")
         except AIProviderError as exc:
             send_text(chat_id, exc.telegram_message(), parse_mode="HTML")
         except Exception:
@@ -534,7 +534,7 @@ def _admin_command(message, text, user_id):
             send_text(chat_id, f"⚠️ {provider} is not configured. Add {required} in Render environment variables, then restart the service.")
             return
         set_setting("provider", provider, user_id)
-        send_text(chat_id, f"✅ Active AI API switched to <b>{html.escape(provider)}</b>.\\nModel: <code>{html.escape(get_model_for_provider(provider))}</code>\\nChat history and other bot features are unchanged.", parse_mode="HTML")
+        send_text(chat_id, f"✅ Active AI API switched to <b>{html.escape(provider)}</b>.\nModel: <code>{html.escape(get_model_for_provider(provider))}</code>\nChat history and other bot features are unchanged.", parse_mode="HTML")
     elif command == "/model" and owner:
         if not arg or len(arg) > 120 or any(ch.isspace() for ch in arg):
             send_text(chat_id, "Usage: /model provider-model-id")
@@ -744,7 +744,7 @@ def _handle_callback(callback):
         elif data == "settings":
             provider = get_current_provider()
             model = get_model_for_provider(provider)
-            send_text(chat_id, f"⚙️ <b>Settings</b>\\nAI API: <b>{html.escape(provider)}</b>\\nModel: <code>{html.escape(model)}</code>\\nMemory: {config.max_context_messages} messages\\nResponse limit: {int(get_setting('max_tokens', config.ai_max_tokens)):,} tokens\\nUpload limit: {config.max_upload_mb} MB", {
+            send_text(chat_id, f"⚙️ <b>Settings</b>\nAI API: <b>{html.escape(provider)}</b>\nModel: <code>{html.escape(model)}</code>\nMemory: {config.max_context_messages} messages\nResponse limit: {int(get_setting('max_tokens', config.ai_max_tokens)):,} tokens\nUpload limit: {config.max_upload_mb} MB", {
                 "inline_keyboard": [[{"text": "🧹 Clear chat", "callback_data": "clear"}], [{"text": "⬅️ Home", "callback_data": "home"}]]
             }, "HTML")
         elif data == "clear":
@@ -784,7 +784,7 @@ def _handle_callback(callback):
                 {"text": "APInex" + (" ✓" if provider == "apinex" else ""), "callback_data": "own_provider_apinex", "style": "primary"},
                 {"text": "Grok / xAI" + (" ✓" if provider == "xai" else ""), "callback_data": "own_provider_xai", "style": "success"},
             ]]
-            send_text(chat_id, f"🧠 <b>AI provider settings</b>\\nActive API: <b>{html.escape(provider)}</b>\\nModel: <code>{html.escape(model)}</code>\\n\\nSwitch API with the buttons or /provider apinex|xai.\\nChange model with /model MODEL_ID.\\nUpdate behavior with /prompt TEXT.", {"inline_keyboard": rows}, "HTML")
+            send_text(chat_id, f"🧠 <b>AI provider settings</b>\nActive API: <b>{html.escape(provider)}</b>\nModel: <code>{html.escape(model)}</code>\n\nSwitch API with the buttons or /provider apinex|xai.\nChange model with /model MODEL_ID.\nUpdate behavior with /prompt TEXT.", {"inline_keyboard": rows}, "HTML")
         elif data in {"own_provider_apinex", "own_provider_xai"}:
             provider = "apinex" if data.endswith("apinex") else "xai"
             if not is_provider_configured(provider):
@@ -792,7 +792,7 @@ def _handle_callback(callback):
                 send_text(chat_id, f"⚠️ {provider} is not configured. Add {required} in Render environment variables.")
             else:
                 set_setting("provider", provider, user_id)
-                send_text(chat_id, f"✅ Active AI API switched to <b>{provider}</b>.\\nModel: <code>{html.escape(get_model_for_provider(provider))}</code>", parse_mode="HTML")
+                send_text(chat_id, f"✅ Active AI API switched to <b>{provider}</b>.\nModel: <code>{html.escape(get_model_for_provider(provider))}</code>", parse_mode="HTML")
         elif data == "own_maintenance":
             state = get_setting("maintenance", "off")
             send_text(chat_id, f"🔧 Maintenance is currently {state.upper()}.\nUse /maintenance on or /maintenance off.")
