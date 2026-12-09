@@ -151,7 +151,7 @@ def _split_rich_markdown(text, limit=RICH_MESSAGE_LIMIT):
     for line in str(text).splitlines(keepends=True):
         stripped = line.lstrip()
         is_fence = stripped.startswith(fence) or stripped.startswith("~~~")
-        if len(current) + len(line) > limit and current:
+        if len(current) + len(line) > limit and current and not (opened and is_fence):
             if opened:
                 current += "\n" + opened[0]
             chunks.append(current)
@@ -712,7 +712,7 @@ def _handle_callback(callback):
                 send_text(chat_id, "Membership verified. You can now use ZenoAI.", home_keyboard())
         elif data == "settings":
             model = get_setting("model", config.apinex_model)
-            send_text(chat_id, f"⚙️ <b>Settings</b>\nModel: <code>{html.escape(model)}</code>\nMemory: {config.max_context_messages} messages\nResponse limit: {int(get_setting("max_tokens", config.ai_max_tokens)):,} tokens\nUpload limit: {config.max_upload_mb} MB", {
+            send_text(chat_id, f"⚙️ <b>Settings</b>\nModel: <code>{html.escape(model)}</code>\nMemory: {config.max_context_messages} messages\nResponse limit: {int(get_setting('max_tokens', config.ai_max_tokens)):,} tokens\nUpload limit: {config.max_upload_mb} MB", {
                 "inline_keyboard": [[{"text": "🧹 Clear chat", "callback_data": "clear"}], [{"text": "⬅️ Home", "callback_data": "home"}]]
             }, "HTML")
         elif data == "clear":
