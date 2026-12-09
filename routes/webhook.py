@@ -45,6 +45,35 @@ def send_text(chat_id, text, reply_markup=None, parse_mode=None):
         payload["parse_mode"] = parse_mode
     return _api("sendMessage", payload)
 
+
+def _replace_callback_message(callback, text, reply_markup=None, parse_mode=None):
+    """Replace the tapped menu screen instead of stacking a new message."""
+    message = callback.get("message") or {}
+    chat_id = (message.get("chat") or {}).get("id")
+    message_id = message.get("message_id")
+    if not chat_id or not message_id:
+        return send_text(chat_id, text, reply_markup, parse_mode)
+    payload = {
+        "chat_id": chat_id, "message_id": message_id,
+        "text": str(text)[:4096], "disable_web_page_preview": True,
+    }
+    if reply_markup:
+        payload["reply_markup"] = json.dumps(reply_markup, ensure_ascii=False)
+    if parse_mode:
+        payload["parse_mode"] = parse_mode
+    try:
+        return _api("editMessageText", payload)
+    except Exception as exc:
+        if "message is not modified" in str(exc).lower():
+            return message_id
+        log.debug("Menu edit failed; replacing old message", exc_info=True)
+        try:
+            _api("deleteMessage", {"chat_id": chat_id, "message_id": message_id})
+        except Exception:
+            log.debug("Could not delete previous menu", exc_info=True)
+        return send_text(chat_id, text, reply_markup, parse_mode)
+
+
 def _provider_picker_keyboard():
     active = get_current_provider()
     labels = {"apinex": "🟣 APInex", "xai": "🚀 xAI / Grok", "groq": "🟢 Groq / Piko"}
@@ -95,10 +124,14 @@ def _fetch_apinex_free_models():
     return models
 
 
-def _send_apinex_model_picker(chat_id, page=0):
+def _send_apinex_model_picker(chat_id, page=0, callback=None):
     models = _fetch_apinex_free_models()
     if not models:
-        send_text(chat_id, "⚠️ APInex did not return any free/ chat models for this API key.")
+        message = "⚠️ APInex did not return any free/ chat models for this API key."
+        if callback:
+            _replace_callback_message(callback, message, home_keyboard())
+        else:
+            send_text(chat_id, message, home_keyboard())
         return
     page_size = 8
     page_count = (len(models) + page_size - 1) // page_size
@@ -112,8 +145,8 @@ def _send_apinex_model_picker(chat_id, page=0):
             item = models[index]
             active = " ✓" if item["id"] == current else ""
             label = item["name"][:30] + active
-            callback = "own_model_select_" + str(index)
-            row.append({"text": label, "callback_data": callback, "style": "success" if active else "primary"})
+            callback_data = "own_model_select_" + str(index)
+            row.append({"text": label, "callback_data": callback_data, "style": "success" if active else "primary"})
         rows.append(row)
     navigation = []
     if page > 0:
@@ -130,17 +163,18 @@ def _send_apinex_model_picker(chat_id, page=0):
         if active_provider != "apinex"
         else "Tap a model below to activate it."
     )
-    send_text(
-        chat_id,
+    screen_text = (
         "🧠 <b>APInex free model library</b>\n"
         "━━━━━━━━━━━━━━━━━━\n"
         f"📚 Available free models: <b>{len(models)}</b>\n"
         f"📄 Page: <b>{page + 1}/{page_count}</b>\n\n"
         + note
-        + "\n\n<code>free/...</code> models are loaded live from your APInex account.",
-        {"inline_keyboard": rows},
-        "HTML",
+        + "\n\n<code>free/...</code> models are loaded live from your APInex account."
     )
+    if callback:
+        _replace_callback_message(callback, screen_text, {"inline_keyboard": rows}, "HTML")
+    else:
+        send_text(chat_id, screen_text, {"inline_keyboard": rows}, "HTML")
 
 
 CODE_LANGUAGES = {
@@ -413,7 +447,7 @@ def _force_join_entries():
         return []
 
 
-def _force_join_prompt(chat_id, user_id):
+def _force_join_prompt(chat_id, user_id, callback=None):
     entries = _force_join_entries()
     missing = []
     for entry in entries:
@@ -429,7 +463,11 @@ def _force_join_prompt(chat_id, user_id):
         return True
     rows = [[{"text": "📢 Join " + x.get("title", x["chat_id"]), "url": x["url"]}] for x in missing]
     rows.append([{"text": "🔄 I've joined — Verify", "callback_data": "verify_join"}])
-    send_text(chat_id, "🔒 <b>Join the required channels/groups to use ZenoAI.</b>", {"inline_keyboard": rows}, "HTML")
+    message = "🔒 <b>Join the required channels/groups to use ZenoAI.</b>"
+    if callback:
+        _replace_callback_message(callback, message, {"inline_keyboard": rows}, "HTML")
+    else:
+        send_text(chat_id, message, {"inline_keyboard": rows}, "HTML")
     return False
 
 
@@ -479,7 +517,7 @@ def _welcome(message):
     send_text(message["chat"]["id"], text, keyboard, "HTML")
 
 
-def _help(chat_id):
+def _help(chat_id, callback=None):
     text = (
         "📚 <b>ZenoAI Help</b>\n━━━━━━━━━━━━━━━━━━\n"
         "💬 Chat: send a question or coding task.\n💻 Generate: describe your app and requirements.\n"
@@ -489,7 +527,10 @@ def _help(chat_id):
         "/subscribe — receive bot announcements\n/unsubscribe — stop announcements\n"
         "Uploaded code is inspected as text and never executed."
     )
-    send_text(chat_id, text, home_keyboard(), "HTML")
+    if callback:
+        _replace_callback_message(callback, text, home_keyboard(), "HTML")
+    else:
+        send_text(chat_id, text, home_keyboard(), "HTML")
 
 
 def _download_telegram_file(file_id):
@@ -534,7 +575,7 @@ def _analyze_upload(message, document, session_id=None):
     send_long_answer(chat_id, ask_ai(session_id or chat_id, task, extra_context=context, on_delta=draft), task)
 
 
-def _admin_help(chat_id, owner):
+def _admin_help(chat_id, owner, callback=None):
     lines = [
         "🛡 <b>Admin commands</b>",
         "/stats — bot statistics",
@@ -557,7 +598,11 @@ def _admin_help(chat_id, owner):
             "/audit — recent administrative actions",
         ]
     lines += ["", "Use the dashboard buttons for quick status and control panels."]
-    send_text(chat_id, "\n".join(lines), admin_keyboard(owner), "HTML")
+    text = "\n".join(lines)
+    if callback:
+        _replace_callback_message(callback, text, admin_keyboard(owner), "HTML")
+    else:
+        send_text(chat_id, text, admin_keyboard(owner), "HTML")
 
 
 def _admin_command(message, text, user_id):
@@ -973,71 +1018,76 @@ def _handle_callback(callback):
         if not chat_id or not user_id:
             return
         register_user(callback.get("from") or {})
-        if is_banned(user_id):
-            send_text(chat_id, "⛔ Your access is restricted.")
-            return
         owner = user_id == config.owner_id
         admin = is_admin(user_id)
+
+        def render(text, reply_markup=None, parse_mode=None):
+            if reply_markup is None:
+                reply_markup = admin_keyboard(owner) if admin else home_keyboard()
+            return _replace_callback_message(callback, text, reply_markup, parse_mode)
+
+        if is_banned(user_id):
+            render("⛔ Your access is restricted.")
+            return
         if data.startswith(("adm_", "own_")) and not admin:
-            send_text(chat_id, "⛔ Administrative access required.")
+            render( "⛔ Administrative access required.")
             return
         if data.startswith("own_") and not owner:
-            send_text(chat_id, "⛔ Owner-only control.")
+            render( "⛔ Owner-only control.")
             return
         if data == "admin_panel":
-            _admin_help(chat_id, owner)
+            _admin_help(chat_id, owner, callback=callback)
         elif data == "home":
-            send_text(chat_id, f"✨ <b>{html.escape(config.bot_name)}</b>\nChoose what you'd like to do.", home_keyboard(), "HTML")
+            render( f"✨ <b>{html.escape(config.bot_name)}</b>\nChoose what you'd like to do.", home_keyboard(), "HTML")
         elif data == "help":
-            _help(chat_id)
+            _help(chat_id, callback=callback)
         elif data == "about":
-            send_text(chat_id, f"✨ <b>{html.escape(config.bot_name)}</b>\nAI coding assistant powered by APInex.", home_keyboard(), "HTML")
+            render( f"✨ <b>{html.escape(config.bot_name)}</b>\nAI coding assistant powered by APInex.", home_keyboard(), "HTML")
         elif data == "membership":
-            send_text(chat_id, _membership_text(user_id), home_keyboard(), "HTML")
+            render( _membership_text(user_id), home_keyboard(), "HTML")
         elif data == "verify_join":
-            if _force_join_prompt(chat_id, user_id):
-                send_text(chat_id, "Membership verified. You can now use ZenoAI.", home_keyboard())
+            if _force_join_prompt(chat_id, user_id, callback=callback):
+                render( "Membership verified. You can now use ZenoAI.", home_keyboard())
         elif data == "settings":
             provider = get_current_provider()
             model = get_model_for_provider(provider)
-            send_text(chat_id, f"⚙️ <b>Settings</b>\nAI API: <b>{html.escape(provider)}</b>\nModel: <code>{html.escape(model)}</code>\nMemory: {config.max_context_messages} messages\nResponse limit: {int(get_setting('max_tokens', config.ai_max_tokens)):,} tokens\nUpload limit: {config.max_upload_mb} MB", {
+            render( f"⚙️ <b>Settings</b>\nAI API: <b>{html.escape(provider)}</b>\nModel: <code>{html.escape(model)}</code>\nMemory: {config.max_context_messages} messages\nResponse limit: {int(get_setting('max_tokens', config.ai_max_tokens)):,} tokens\nUpload limit: {config.max_upload_mb} MB", {
                 "inline_keyboard": [[{"text": "🧹 Clear chat", "callback_data": "clear"}], [{"text": "⬅️ Home", "callback_data": "home"}]]
             }, "HTML")
         elif data == "clear":
             clear_history(chat_id)
-            send_text(chat_id, "🧹 Conversation context cleared.", home_keyboard())
+            render( "🧹 Conversation context cleared.", home_keyboard())
         elif data == "mode_coding":
-            send_text(chat_id, "💻 Describe the app, language, features and output you need.")
+            render( "💻 Describe the app, language, features and output you need.")
         elif data == "mode_debug":
-            send_text(chat_id, "🛠 Send the full error message and related code.")
+            render( "🛠 Send the full error message and related code.")
         elif data == "mode_zip":
-            send_text(chat_id, "📦 <b>Project analysis</b>\nUpload a ZIP/TAR project archive, or send one source file directly (for example: .py, .js, .ts, .java, .dart, .html, .css, .json).\n\nI'll read supported files as text, inspect the code, and never execute uploaded files.", parse_mode="HTML")
+            render( "📦 <b>Project analysis</b>\nUpload a ZIP/TAR project archive, or send one source file directly (for example: .py, .js, .ts, .java, .dart, .html, .css, .json).\n\nI'll read supported files as text, inspect the code, and never execute uploaded files.", parse_mode="HTML")
         elif data in {"adm_stats", "adm_health"}:
             if data == "adm_stats":
                 s = stats()
-                send_text(chat_id, f"📊 Users: {s['users']}\nSubscribers: {s['subscribers']}\nBanned: {s['banned']}\nAdmins: {s['admins']}\nStored messages: {s['messages']}")
+                render( f"📊 Users: {s['users']}\nSubscribers: {s['subscribers']}\nBanned: {s['banned']}\nAdmins: {s['admins']}\nStored messages: {s['messages']}")
             else:
-                send_text(chat_id, "🩺 Bot process is responding. Render health endpoint: /health")
+                render( "🩺 Bot process is responding. Render health endpoint: /health")
         elif data == "adm_users":
-            send_text(chat_id, "🛡 User management commands:\n/ban USER_ID\n/unban USER_ID\n/stats")
+            render( "🛡 User management commands:\n/ban USER_ID\n/unban USER_ID\n/stats")
         elif data == "adm_broadcast":
-            send_text(chat_id, "📣 Send /broadcast MESSAGE to announce to users who explicitly subscribed with /subscribe.")
+            render( "📣 Send /broadcast MESSAGE to announce to users who explicitly subscribed with /subscribe.")
         elif data == "own_admins":
             rows = list_admins()
             body = "\n".join(f"• {r['user_id']} (added by {r['added_by']})" for r in rows) or "No additional admins."
-            send_text(chat_id, "👑 <b>Admins</b>\n" + html.escape(body) + "\n\n/addadmin USER_ID\n/removeadmin USER_ID", parse_mode="HTML")
+            render( "👑 <b>Admins</b>\n" + html.escape(body) + "\n\n/addadmin USER_ID\n/removeadmin USER_ID", parse_mode="HTML")
         elif data == "own_membership":
             m = membership_stats()
-            send_text(chat_id, "👤 <b>Membership overview</b>\nTrial: {}\nGranted: {}\nFree: {}\nExpired: {}\n\n/grant USER_ID DAYS\n/revoke USER_ID".format(m["trial"], m["granted"], m["free"], m["expired"]), parse_mode="HTML")
+            render( "👤 <b>Membership overview</b>\nTrial: {}\nGranted: {}\nFree: {}\nExpired: {}\n\n/grant USER_ID DAYS\n/revoke USER_ID".format(m["trial"], m["granted"], m["free"], m["expired"]), parse_mode="HTML")
         elif data == "own_forcejoin":
             entries = _force_join_entries()
             body = "\n".join("{} — {}".format(x.get("chat_id"), x.get("url")) for x in entries) or "No required channels/groups configured."
-            send_text(chat_id, "📢 <b>Force-join management</b>\n{}\n\n/forceadd @channel https://t.me/channel\n/forceremove @channel\n/forcelist\n\nThe bot must be an administrator in every required destination.".format(html.escape(body)), parse_mode="HTML")
+            render( "📢 <b>Force-join management</b>\n{}\n\n/forceadd @channel https://t.me/channel\n/forceremove @channel\n/forcelist\n\nThe bot must be an administrator in every required destination.".format(html.escape(body)), parse_mode="HTML")
         elif data == "own_ai":
             provider = get_current_provider()
             model = get_model_for_provider(provider)
-            send_text(
-                chat_id,
+            render(
                 "🧠 <b>ZenoAI engine control</b>\n━━━━━━━━━━━━━━━━━━\n"
                 f"⚡ Active provider: <b>{html.escape(provider)}</b>\n"
                 f"🤖 Active model: <code>{html.escape(model)}</code>\n\n"
@@ -1048,16 +1098,16 @@ def _handle_callback(callback):
             )
         elif data == "own_models":
             try:
-                _send_apinex_model_picker(chat_id)
+                _send_apinex_model_picker(chat_id, callback=callback)
             except Exception as exc:
                 log.warning("Could not load APInex model catalog: %s", exc)
-                send_text(chat_id, "⚠️ Could not load APInex models. Check APINEX_API_KEY and retry.", parse_mode="HTML")
+                render( "⚠️ Could not load APInex models. Check APINEX_API_KEY and retry.", parse_mode="HTML")
         elif data.startswith("own_model_page_"):
             try:
-                _send_apinex_model_picker(chat_id, int(data.rsplit("_", 1)[1]))
+                _send_apinex_model_picker(chat_id, int(data.rsplit("_", 1)[1]), callback=callback)
             except Exception:
                 log.exception("APInex model page could not be loaded")
-                send_text(chat_id, "⚠️ Could not refresh APInex models. Please try /model again.")
+                render( "⚠️ Could not refresh APInex models. Please try /model again.")
         elif data.startswith("own_model_select_"):
             try:
                 index = int(data.rsplit("_", 1)[1])
@@ -1068,8 +1118,7 @@ def _handle_callback(callback):
                 set_setting("provider", "apinex", user_id)
                 set_setting("model:apinex", selected, user_id)
                 set_setting("model", selected, user_id)
-                send_text(
-                    chat_id,
+                render(
                     "✅ <b>APInex model activated</b>\n"
                     f"🤖 Model: <code>{html.escape(selected)}</code>\n"
                     "⚡ Active provider: <b>APInex</b>\n\n"
@@ -1079,16 +1128,15 @@ def _handle_callback(callback):
                 )
             except Exception as exc:
                 log.warning("APInex model selection failed: %s", exc)
-                send_text(chat_id, "⚠️ Could not activate that model: " + html.escape(str(exc)[:250]), parse_mode="HTML")
+                render( "⚠️ Could not activate that model: " + html.escape(str(exc)[:250]), parse_mode="HTML")
         elif data in {"own_provider_apinex", "own_provider_xai", "own_provider_groq"}:
             provider = "apinex" if data.endswith("apinex") else "xai" if data.endswith("xai") else "groq"
             if not is_provider_configured(provider):
                 required = {"apinex": "APINEX_API_KEY", "xai": "XAI_API_KEY", "groq": "GROQ_API_KEY"}[provider]
-                send_text(chat_id, f"⚠️ {provider} is not configured. Add {required} in Render environment variables.")
+                render( f"⚠️ {provider} is not configured. Add {required} in Render environment variables.")
             else:
                 set_setting("provider", provider, user_id)
-                send_text(
-                    chat_id,
+                render(
                     f"✅ <b>Active provider: {html.escape(provider)}</b>\n"
                     f"🤖 Model: <code>{html.escape(get_model_for_provider(provider))}</code>\n\n"
                     "You can switch again using the provider buttons.",
@@ -1097,12 +1145,12 @@ def _handle_callback(callback):
                 )
         elif data == "own_maintenance":
             state = get_setting("maintenance", "off")
-            send_text(chat_id, f"🔧 Maintenance is currently {state.upper()}.\nUse /maintenance on or /maintenance off.")
+            render( f"🔧 Maintenance is currently {state.upper()}.\nUse /maintenance on or /maintenance off.")
         elif data == "own_audit":
             rows = recent_audit()
             body = "\n".join(f"#{r['id']} {r['actor_id']} {r['action']} -> {r['target_id'] or '-'}" for r in rows) or "No audit records."
-            send_text(chat_id, "📜 <b>Audit log</b>\n" + html.escape(body), parse_mode="HTML")
+            render( "📜 <b>Audit log</b>\n" + html.escape(body), parse_mode="HTML")
         else:
-            send_text(chat_id, "Menu option unavailable. Use /start.")
+            render( "Menu option unavailable. Use /start.")
     except Exception:
         log.exception("Callback handling failed")
