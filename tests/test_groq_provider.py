@@ -117,6 +117,28 @@ class GroqProviderTests(unittest.TestCase):
             500,
         )
 
+
+    def test_non_groq_provider_gets_one_completion_continuation(self):
+        calls = [
+            ("partial answer", "length"),
+            (" completed", "stop"),
+        ]
+        with patch.object(ai, "get_current_provider", return_value="xai"), \\
+             patch.object(ai, "get_model_for_provider", return_value="grok-test"), \\
+             patch.object(ai, "_messages_for", return_value=[
+                 {"role": "system", "content": "system"},
+                 {"role": "user", "content": "Create a complete app"},
+             ]), \\
+             patch.object(ai, "_request_completion", side_effect=calls) as request, \\
+             patch.object(ai, "add_message"):
+            answer = ai.ask_ai(123, "Create a complete app")
+
+        self.assertEqual(answer, "partial answer completed")
+        self.assertEqual(request.call_count, 2)
+        continuation_args = request.call_args_list[1].args[1]
+        self.assertEqual(continuation_args["max_tokens"], 6000)
+        self.assertIn("Continue your previous answer exactly", continuation_args["messages"][-1]["content"])
+
     def test_groq_key_is_redacted_from_errors(self):
         detail = ai._safe_error_detail("Authorization failed: gsk_test_placeholder")
         self.assertNotIn("gsk_test_placeholder", detail)
