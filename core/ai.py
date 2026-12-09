@@ -359,7 +359,7 @@ def ask_ai(chat_id, user_text, extra_context=None, on_delta=None):
         )
         answer += continuation
         finish_reason = continuation_reason
-        if finish_reason == "length":
+        if not continuation.strip() or finish_reason == "length":
             raise AIProviderError(
                 provider,
                 model,
