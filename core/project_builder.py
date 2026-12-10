@@ -14,7 +14,7 @@ def is_project_build_request(prompt):
     return bool(TRIGGER.search(str(prompt or "")))
 
 def safe_project_path(value):
-    raw = str(value or "").replace("\\", "/").strip().strip(chr(96) + "'\\"")
+    raw = str(value or "").replace("\\", "/").strip().strip(chr(96)).strip("'").strip(chr(34))
     if not raw or raw.startswith("/") or re.match(r"^[A-Za-z]:", raw) or "\x00" in raw:
         return None
     parts = raw.split("/")
