@@ -83,8 +83,16 @@ def _plan(prompt, provider, model):
     return plan
 
 def _readme(plan, paths):
-    listing = "\n".join("- " + path for path in paths)
-    return "# " + plan["project_name"] + "\n\n" + plan["summary"] + "\n\n## Files\n\n" + listing + "\n\n## Setup\n\n" + plan["setup"] + "\n\n## Run\n\n" + plan["run"] + "\n\n## Security\n\nNever commit API keys, passwords, tokens or private data. Copy .env.example to .env when provided and add your own values locally.\n"
+    listing = "\\n".join("- " + path for path in paths)
+    setup = str(plan.get("setup") or "Install dependencies using the included manifest.")
+    run = str(plan.get("run") or "See the entry point and README for run instructions.")
+    return (
+        "# " + plan["project_name"] + "\\n\\n" + plan["summary"] + "\\n\\n"
+        "## Files\\n\\n" + listing + "\\n\\n## Setup\\n\\n" + setup +
+        "\\n\\n## Run\\n\\n" + run +
+        "\\n\\n## Security\\n\\nNever commit API keys, passwords, tokens or private data. "
+        "Copy .env.example to .env when provided and add your own values locally.\\n"
+    )
 
 def _file_contents(prompt, plan, target, generated, provider, model):
     manifest = "\n".join("- " + f["path"] + ": " + f["purpose"] for f in plan["files"])
@@ -122,6 +130,9 @@ def create_project_zip(plan, generated):
     missing = sorted({item["path"] for item in plan["files"]} - set(generated))
     if missing:
         raise ValueError("Project is missing required files: " + ", ".join(missing[:8]))
+    unsafe = [path for path in generated if safe_project_path(path) != path]
+    if unsafe:
+        raise ValueError("Unsafe project path rejected: " + unsafe[0])
     if "README.md" not in generated:
         generated["README.md"] = _readme(plan, sorted(generated))
     root, archive, total = plan["project_name"], io.BytesIO(), 0
