@@ -9,6 +9,7 @@ import requests
 from config import config
 from core.ai import AIProviderError, ask_ai, test_ai, get_current_provider, get_model_for_provider, is_provider_configured
 from core.project_reader import read_zip_bytes, read_tar_bytes, read_single_source
+from core.project_builder import build_project, is_project_build_request
 from core.storage import (
     clear_history, register_user, is_banned, is_admin, add_admin, remove_admin,
     set_banned, stats, list_admins, set_setting, get_setting, subscribers,
@@ -580,6 +581,69 @@ def send_long_answer(chat_id, answer, user_prompt=""):
         log.warning("Rich Message delivery failed; using plain-text compatibility output", exc_info=True)
         _send_rich_fallback(chat_id, answer)
 
+def send_project_build(chat_id, prompt):
+    """Run manifest-first generation and deliver only a verified project ZIP."""
+    progress_message = send_text(
+        chat_id,
+        "🧠 <b>Project Builder started</b>\n"
+        "1/3 Planning the folder structure…",
+        parse_mode="HTML",
+    )
+    message_id = (progress_message or {}).get("message_id")
+
+    def update_progress(index, total, path):
+        if not message_id or (index != 1 and index != total and index % 2):
+            return
+        text = (
+            "🧠 <b>Building your project</b>\n"
+            f"📄 Generating file <b>{index}/{total}</b>\n"
+            f"<code>{html.escape(path[:180])}</code>\n"
+            "Each file is generated separately; the ZIP is sent only after validation."
+        )
+        try:
+            _api("editMessageText", {
+                "chat_id": chat_id, "message_id": message_id,
+                "text": text, "parse_mode": "HTML",
+                "disable_web_page_preview": True,
+            })
+        except Exception:
+            log.debug("Could not update project progress message", exc_info=True)
+
+    try:
+        result = build_project(prompt, on_progress=update_progress)
+        archive = result["archive"]
+        caption = (
+            f"📦 {result['project_name']} — validated project ZIP\n"
+            f"📁 Files: {result['file_count']}\n"
+            "Includes a single organized project folder and README.md."
+        )
+        try:
+            _api("editMessageText", {
+                "chat_id": chat_id, "message_id": message_id,
+                "text": "✅ <b>Project generated and ZIP integrity verified.</b>\n"
+                        f"📁 Files: <b>{result['file_count']}</b>",
+                "parse_mode": "HTML",
+            })
+        except Exception:
+            pass
+        _send_document(chat_id, archive, archive.name, caption, "application/zip")
+    except AIProviderError:
+        raise
+    except Exception as exc:
+        log.exception("Advanced project build failed")
+        message = "⚠️ <b>Project was not packaged.</b>\n" + html.escape(str(exc)[:900])
+        if message_id:
+            try:
+                _api("editMessageText", {
+                    "chat_id": chat_id, "message_id": message_id,
+                    "text": message, "parse_mode": "HTML",
+                })
+                return
+            except Exception:
+                pass
+        send_text(chat_id, message, parse_mode="HTML")
+
+
 def home_keyboard():
     """Zeno Empire home menu. Button styles are supported by Telegram Bot API 9.4+."""
     return {"inline_keyboard": [
@@ -1095,6 +1159,9 @@ def _handle_group_message(message):
         if document:
             _analyze_upload({**message, 'chat': chat}, document, _group_session_id(chat_id, user_id))
             return
+        if is_project_build_request(prompt):
+            send_project_build(chat_id, prompt)
+            return
         session_id = _group_session_id(chat_id, user_id)
         live_preview = _make_group_live_streamer(chat_id)
         try:
@@ -1191,6 +1258,9 @@ def _handle_message(message):
         return
     try:
         if not is_admin(user_id) and not _membership_gate(chat_id, user_id):
+            return
+        if is_project_build_request(text):
+            send_project_build(chat_id, text)
             return
         draft = _make_rich_draft_streamer(chat_id, chat.get("type"))
         answer = ask_ai(chat_id, text, on_delta=draft)
