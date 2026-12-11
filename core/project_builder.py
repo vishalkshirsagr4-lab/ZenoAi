@@ -52,35 +52,113 @@ def _json_object(raw):
             raise ValueError("The project plan was malformed. Retry with a smaller scope.") from exc
 
 def _plan(prompt, provider, model):
-    messages = [
-        {"role": "system", "content": "Act as a senior software architect. Return ONLY valid JSON with keys project_name, summary, files, setup, run. files is an array of {path,purpose}. Plan a coherent runnable project with every required source, config, dependency and documentation file. Use conventional paths. Maximum 20 files. Include README.md. Exclude secrets, binaries, caches, node_modules and virtual environments."},
-        {"role": "user", "content": str(prompt)[:12000]},
+    """Create a compact manifest, retrying with a smaller schema if output is cut off.
+
+    Planning is deliberately separated from file generation. A truncated plan
+    must never abort a project that could be planned with a concise manifest.
+    """
+    user_requirements = str(prompt or "").strip()[:12000]
+    attempts = [
+        {
+            "tokens": 3000,
+            "max_files": MAX_PROJECT_FILES,
+            "system": (
+                "You are a senior software architect. Return ONLY compact valid JSON. "
+                "Schema: {\"project_name\":string,\"summary\":string,"
+                "\"files\":[{\"path\":string,\"purpose\":string}],"
+                "\"setup\":string,\"run\":string}. "
+                "Plan a complete, coherent, runnable implementation satisfying ALL user requirements. "
+                "Include required frontend, backend, database integration, config, dependency manifests, "
+                "entry points and README. Use conventional nested paths. Keep purpose to 3-8 words, "
+                "summary/setup/run concise. No markdown, commentary, code, optional variants or explanations. "
+                f"At most {MAX_PROJECT_FILES} essential files. Exclude secrets, binaries, caches, node_modules and venv."
+            ),
+        },
+        {
+            "tokens": 3800,
+            "max_files": 16,
+            "system": (
+                "Return ONLY one compact JSON object, no markdown. Keys: project_name, summary, files, setup, run. "
+                "files is [{path,purpose}]. Design a complete runnable project matching every user feature. "
+                "Use the fewest sensible modules, combining closely related code when appropriate. "
+                "Include frontend, backend, database, dependency/config files and README. "
+                "Keep purpose values under 6 words and other text brief. "
+                "Do not include explanations, code, alternatives, secrets, binaries or generated folders. "
+                "Maximum 16 files."
+            ),
+        },
+        {
+            "tokens": 3800,
+            "max_files": 12,
+            "system": (
+                "Output ONLY compact valid JSON with project_name, summary, files, setup, run. "
+                "files must be [{path,purpose}]. Preserve all requested functionality using a minimal "
+                "but complete file layout; combine modules where sensible. Include the app entry point, "
+                "database layer, UI, configuration, dependency file and README. "
+                "Keep every string short. No markdown or commentary. Maximum 12 files."
+            ),
+        },
     ]
-    raw, reason = _complete(provider, model, messages, 1400, "project planning")
-    if reason == "length":
-        raise ValueError("The project plan exceeded the model output limit. Reduce the requested scope.")
-    plan = _json_object(raw)
-    if not isinstance(plan, dict) or not isinstance(plan.get("files"), list):
-        raise ValueError("The model returned an incomplete project plan.")
-    name = re.sub(r"[^A-Za-z0-9_-]+", "-", str(plan.get("project_name") or "ZenoAI-Project")).strip("-_")
-    plan["project_name"] = (name or "ZenoAI-Project")[:60]
-    files, seen = [], set()
-    for item in plan["files"]:
-        if not isinstance(item, dict):
+    last_error = None
+    for attempt_no, attempt in enumerate(attempts, 1):
+        messages = [
+            {"role": "system", "content": attempt["system"]},
+            {"role": "user", "content": user_requirements},
+        ]
+        raw, reason = _complete(
+            provider, model, messages, attempt["tokens"],
+            "project planning attempt " + str(attempt_no),
+        )
+        if reason == "length":
+            last_error = "The project plan was cut off."
+            log.warning(
+                "Project manifest planning was truncated (attempt %s/%s, provider=%s, model=%s)",
+                attempt_no, len(attempts), provider, model,
+            )
             continue
-        path = safe_project_path(item.get("path"))
-        if path and path not in seen:
-            seen.add(path)
-            files.append({"path": path, "purpose": str(item.get("purpose") or "Project file")[:500]})
-    if "README.md" not in seen:
-        files.append({"path": "README.md", "purpose": "Overview, setup and run instructions"})
-    if len(files) > MAX_PROJECT_FILES or not files:
-        raise ValueError("The plan must contain between 1 and 20 valid files.")
-    plan["files"] = files
-    plan["summary"] = str(plan.get("summary") or "Generated project")[:1000]
-    plan["setup"] = str(plan.get("setup") or "Install dependencies using the included manifest.")[:1500]
-    plan["run"] = str(plan.get("run") or "See the entry point and README.")[:1500]
-    return plan
+        try:
+            plan = _json_object(raw)
+            if not isinstance(plan, dict) or not isinstance(plan.get("files"), list):
+                raise ValueError("The model returned an incomplete project plan.")
+            name = re.sub(
+                r"[^A-Za-z0-9_-]+", "-",
+                str(plan.get("project_name") or "ZenoAI-Project"),
+            ).strip("-_")
+            plan["project_name"] = (name or "ZenoAI-Project")[:60]
+            files, seen = [], set()
+            for item in plan["files"]:
+                if not isinstance(item, dict):
+                    continue
+                path = safe_project_path(item.get("path"))
+                if path and path not in seen:
+                    seen.add(path)
+                    files.append({
+                        "path": path,
+                        "purpose": str(item.get("purpose") or "Project module")[:180],
+                    })
+            if "README.md" not in seen:
+                files.append({
+                    "path": "README.md",
+                    "purpose": "Project overview and setup instructions",
+                })
+            if len(files) > MAX_PROJECT_FILES or not files:
+                raise ValueError("The project plan must contain between 1 and 20 valid files.")
+            plan["files"] = files
+            plan["summary"] = str(plan.get("summary") or "Generated project")[:1000]
+            plan["setup"] = str(plan.get("setup") or "Install dependencies using the included manifest.")[:1500]
+            plan["run"] = str(plan.get("run") or "See the entry point and README.")[:1500]
+            return plan
+        except (ValueError, TypeError) as exc:
+            last_error = str(exc)
+            log.warning(
+                "Project manifest was invalid (attempt %s/%s): %s",
+                attempt_no, len(attempts), last_error,
+            )
+    raise ValueError(
+        "ZenoAI couldn't finish the project plan after 3 compact planning attempts. "
+        "No files or ZIP were created. Please retry once; if it repeats, the selected AI model "
+        "is not returning complete JSON within its output limit. Try another configured provider/model."
+    )
 
 def _readme(plan, paths):
     listing = "\\n".join("- " + path for path in paths)
